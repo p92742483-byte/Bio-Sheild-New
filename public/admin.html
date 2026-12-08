@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Land Verification Portal | BioShield Farm Watch</title>
+  <meta name="description" content="PIN-protected Admin portal to verify farmer land ownership papers against satellite map boundaries.">
+  <link rel="canonical" href="https://bioshieldfarm.in/admin">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <img src="/favicon.svg" alt="BioShield Logo">
+        <span data-i18n="brandName">BioShield Farm Watch</span>
+      </a>
+      <div class="header-controls">
+        <select id="langSelect" class="lang-select" aria-label="Select Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
+          <option value="kn">ಕನ್ನಡ (Kannada)</option>
+        </select>
+        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
+      </div>
+      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
+        <a href="/" data-i18n="navHome">Home</a>
+        <a href="/register" data-i18n="navRegister">Register Farm</a>
+        <a href="/login" data-i18n="navLogin">Farmer Login</a>
+        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
+        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- PIN LOGIN -->
+    <section id="adminPinCard" class="card" style="max-width: 460px; margin: 20px auto;">
+      <h1>Admin Verification Login</h1>
+      <p class="help-text">Enter the Admin Security PIN to review farmer land papers and approve satellite boundaries.</p>
+      <div id="pinMsg" class="alert hidden"></div>
+      <form id="pinForm">
+        <div class="form-group">
+          <label for="adminPin">Admin PIN</label>
+          <input type="password" id="adminPin" class="form-control" required placeholder="Enter Admin PIN">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Unlock Admin Portal</button>
+      </form>
+      <p class="help-text" style="margin-top: 12px;">Default project demo PIN: <strong>2468</strong> (configurable via <code>ADMIN_PIN</code> environment variable).</p>
+    </section>
+
+    <!-- ADMIN WORKSPACE -->
+    <section id="adminPanel" class="hidden">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+        <h1 style="margin: 0;">Land Verification Queue</h1>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="adminLogout()">Lock Admin Portal</button>
+      </div>
+
+      <div id="adminActionMsg" class="alert hidden"></div>
+
+      <div id="farmersList"></div>
+
+      <!-- INSPECT MODAL / PANEL -->
+      <section id="inspectCard" class="card hidden">
+        <h2>Inspect Land Papers vs Satellite Boundary</h2>
+        <div id="inspectDetails" class="help-text" style="margin-bottom: 12px;"></div>
+        <div class="grid-2">
+          <div>
+            <h3>Marked Satellite Boundary</h3>
+            <div id="adminMap" class="map-box" style="height: 320px;"></div>
+          </div>
+          <div>
+            <h3>Uploaded Land Document</h3>
+            <div id="paperViewer" style="border: 1px solid var(--border); border-radius: 6px; padding: 10px; min-height: 320px; background: #fff;"></div>
+          </div>
+        </div>
+        <div class="form-group" style="margin-top: 16px;">
+          <label for="adminNote">Admin Verification Note (Optional for approval, recommended for rejection)</label>
+          <input type="text" id="adminNote" class="form-control" placeholder="e.g., Survey number and satellite boundary verified.">
+        </div>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary" onclick="submitDecision('approved')">Approve Farm &amp; Activate Buzzer</button>
+          <button type="button" class="btn btn-danger" onclick="submitDecision('rejected')">Reject Registration</button>
+          <button type="button" class="btn btn-secondary" onclick="closeInspect()">Close</button>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        &copy; 2026 BioShield Farm Watch (bioshieldfarm.in). <a href="/privacy" style="color: #d8f3dc;">Privacy</a> | <a href="/terms" style="color: #d8f3dc;">Terms</a> | <a href="/refund" style="color: #d8f3dc;">Refund</a> | <a href="/data-request" style="color: #d8f3dc;">Data Request</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script>
+    let adminMap = null;
+    let selectedFarmerId = null;
+    let allFarmers = [];
+
+    document.getElementById('pinForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pinMsg = document.getElementById('pinMsg');
+      pinMsg.className = 'alert hidden';
+      const pin = document.getElementById('adminPin').value;
+
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        pinMsg.className = 'alert alert-danger';
+        pinMsg.textContent = data.error || 'Invalid PIN.';
+        return;
+      }
+      loadAdminFarmers();
+    });
+
+    async function adminLogout() {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      document.getElementById('adminPanel').classList.add('hidden');
+      document.getElementById('adminPinCard').classList.remove('hidden');
+    }
+
+    async function loadAdminFarmers() {
+      const res = await fetch('/api/admin/farmers');
+      if (res.status === 401) {
+        document.getElementById('adminPanel').classList.add('hidden');
+        document.getElementById('adminPinCard').classList.remove('hidden');
+        return;
+      }
+      const data = await res.json();
+      allFarmers = data.farmers || [];
+      document.getElementById('adminPinCard').classList.add('hidden');
+      document.getElementById('adminPanel').classList.remove('hidden');
+
+      const container = document.getElementById('farmersList');
+      if (allFarmers.length === 0) {
+        container.innerHTML = '<div class="card">No farmer registrations submitted yet.</div>';
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Farmer &amp; Contact</th>
+                <th>Farm &amp; Survey No.</th>
+                <th>Area &amp; Coverage</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${allFarmers.map((f) => `
+                <tr>
+                  <td><strong>${f.name}</strong><br>${f.email}<br>+91-${f.mobile}</td>
+                  <td><strong>${f.farmName}</strong><br>Survey: ${f.surveyNumber}<br>Crop: ${f.cropType}</td>
+                  <td>${f.areaAcres} acres<br><span class="help-text">${f.coverageWarning ? f.coverageWarning.zoneName : ''}</span></td>
+                  <td><span class="badge badge-${f.status}">${f.status}</span></td>
+                  <td><button type="button" class="btn btn-primary btn-sm" onclick="inspectFarmer('${f.id}')">Verify Papers &amp; Map</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function inspectFarmer(id) {
+      const f = allFarmers.find((x) => x.id === id);
+      if (!f) return;
+      selectedFarmerId = id;
+      document.getElementById('inspectCard').classList.remove('hidden');
+      document.getElementById('adminNote').value = f.adminNote || '';
+      document.getElementById('inspectDetails').innerHTML = `
+        <strong>Farmer:</strong> ${f.name} (${f.email}, +91-${f.mobile}) |
+        <strong>Farm:</strong> ${f.farmName} | <strong>Survey No:</strong> ${f.surveyNumber} | <strong>Area:</strong> ${f.areaAcres} acres
+      `;
+
+      const paperUrl = `/api/papers/${f.id}`;
+      const isPdf = (f.landPaperOriginalName || '').toLowerCase().endsWith('.pdf');
+      const viewer = document.getElementById('paperViewer');
+      if (isPdf) {
+        viewer.innerHTML = `<iframe src="${paperUrl}" style="width: 100%; height: 300px; border: none;"></iframe><p><a href="${paperUrl}" target="_blank">Open PDF in New Tab</a></p>`;
+      } else {
+        viewer.innerHTML = `<img src="${paperUrl}" alt="Land Paper" style="max-width: 100%; max-height: 300px; display: block; margin: 0 auto;"><p style="margin-top:8px;"><a href="${paperUrl}" target="_blank">Open Full Image</a></p>`;
+      }
+
+      if (!adminMap) {
+        adminMap = L.map('adminMap').setView([15.3173, 75.7139], 6);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Esri World Imagery',
+          maxZoom: 19
+        }).addTo(adminMap);
+      }
+      adminMap.eachLayer((layer) => {
+        if (layer instanceof L.Polygon) adminMap.removeLayer(layer);
+      });
+      if (f.polygon && f.polygon.length >= 3) {
+        const poly = L.polygon(f.polygon, { color: '#fbbf24', weight: 3, fillOpacity: 0.2 }).addTo(adminMap);
+        setTimeout(() => {
+          adminMap.invalidateSize();
+          adminMap.fitBounds(poly.getBounds(), { padding: [25, 25] });
+        }, 150);
+      }
+      document.getElementById('inspectCard').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function closeInspect() {
+      document.getElementById('inspectCard').classList.add('hidden');
+      selectedFarmerId = null;
+    }
+
+    async function submitDecision(decision) {
+      if (!selectedFarmerId) return;
+      const adminNote = document.getElementById('adminNote').value.trim();
+      const res = await fetch(`/api/admin/farmers/${selectedFarmerId}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, adminNote })
+      });
+      const data = await res.json();
+      const msg = document.getElementById('adminActionMsg');
+      if (!res.ok) {
+        msg.className = 'alert alert-danger';
+        msg.textContent = data.error || 'Action failed.';
+      } else {
+        msg.className = 'alert alert-success';
+        msg.textContent = `Success: ${data.message}`;
+        closeInspect();
+        loadAdminFarmers();
+      }
+    }
+
+    loadAdminFarmers();
+  </script>
+</body>
+</html>

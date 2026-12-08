@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>24/7 Live Farm Monitor | BioShield Farm Watch</title>
+  <meta name="description" content="Monitor your approved farm on a live 24/7 satellite map with distinct animal and human buzzer alerts, photo/video capture, and activity insights.">
+  <link rel="canonical" href="https://bioshieldfarm.in/dashboard">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <img src="/favicon.svg" alt="BioShield Logo">
+        <span data-i18n="brandName">BioShield Farm Watch</span>
+      </a>
+      <div class="header-controls">
+        <select id="langSelect" class="lang-select" aria-label="Select Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
+          <option value="kn">ಕನ್ನಡ (Kannada)</option>
+        </select>
+        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
+      </div>
+      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
+        <a href="/" data-i18n="navHome">Home</a>
+        <a href="/register" data-i18n="navRegister">Register Farm</a>
+        <a href="/login" data-i18n="navLogin">Farmer Login</a>
+        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
+        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+      <div>
+        <h1 style="margin: 0;" id="farmTitle">Farm Live Monitor</h1>
+        <p class="help-text" id="farmerSub">Loading your farm status...</p>
+      </div>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
+      </div>
+    </div>
+
+    <div id="statusBanner" class="alert hidden"></div>
+    <div id="liveAlertBanner" class="alert alert-danger hidden"></div>
+
+    <!-- SATELLITE MAP + INSIGHTS -->
+    <div class="grid-2">
+      <section class="card">
+        <h2>24/7 Live Satellite Map</h2>
+        <div id="dashMap" class="map-box"></div>
+        <p class="help-text" style="margin-top: 8px;">Your verified boundary is shown in green. Red markers show recent intrusion spots; orange circles show high-activity alert zones.</p>
+      </section>
+
+      <section class="card">
+        <h2>Activity Insights &amp; Alert Zones</h2>
+        <div class="grid-3" style="margin-bottom: 14px;">
+          <div style="background: var(--surface-alt); padding: 12px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 1.5rem; font-weight: 700;" id="statTotal">0</div>
+            <div class="help-text">Total Entries</div>
+          </div>
+          <div style="background: #ffedd5; padding: 12px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 1.5rem; font-weight: 700; color: #9a3412;" id="statAnimal">0</div>
+            <div class="help-text">Animal Entries</div>
+          </div>
+          <div style="background: #fee2e2; padding: 12px; border-radius: 6px; text-align: center;">
+            <div style="font-size: 1.5rem; font-weight: 700; color: #991b1b;" id="statHuman">0</div>
+            <div class="help-text">Human Entries</div>
+          </div>
+        </div>
+        <h3>Frequent Entry Alert Zones</h3>
+        <div id="alertZonesList" class="help-text">No repeated entry zones recorded yet.</div>
+      </section>
+    </div>
+
+    <!-- LIVE CAMERA / AUTO MOTION AI -->
+    <section id="sensorSection" class="card hidden">
+      <h2>24/7 Live Camera &amp; Automatic Human / Animal Detection</h2>
+      <p class="help-text">Start your camera and turn on <strong>24/7 Auto Motion Watch</strong>. When movement is detected, the system automatically identifies whether it is a <strong>Human</strong> or an <strong>Animal</strong>, captures the live frame, and rings the matching buzzer on your registered mobile.</p>
+
+      <div class="grid-2">
+        <div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="startCamera()">Start Live Camera</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="stopCamera()">Stop Camera</button>
+            <button type="button" id="motionWatchBtn" class="btn btn-primary btn-sm" onclick="toggleMotionWatch()">24/7 Auto Motion Watch: OFF</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="enableMobileNotifications()">Enable Phone Notifications</button>
+          </div>
+          <p class="help-text" id="motionStatus">Turn on Auto Motion Watch to automatically detect Human vs Animal on live camera.</p>
+          <video id="liveCam" autoplay playsinline muted style="width: 100%; max-height: 260px; background: #111827; border-radius: 6px;"></video>
+          <canvas id="snapCanvas" class="hidden"></canvas>
+        </div>
+
+        <div>
+          <div id="aiDetectBox" class="alert alert-info">
+            <strong>Live AI Detection Status:</strong> Waiting for camera &amp; Auto Motion Watch.
+          </div>
+          <div class="form-group">
+            <label for="zoneLabel">Camera Location / Farm Zone</label>
+            <input type="text" id="zoneLabel" class="form-control" value="North-East Boundary">
+          </div>
+          <div id="sensorKeyBox" class="alert alert-info" style="font-size: 0.85rem;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTRUSION RECORDS -->
+    <section class="card">
+      <h2>Recorded Entry History (24/7 Log)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Type</th>
+              <th>Details &amp; Weight</th>
+              <th>Zone</th>
+              <th>Captured Photo / Video</th>
+              <th>Notification</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody">
+            <tr><td colspan="7">No intrusion records yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- EDIT APPROVED FARM (ONLY OWNER OR ADMIN) -->
+    <section id="editFarmSection" class="card hidden">
+      <h2>Update Your Approved Farm Details</h2>
+      <p class="help-text">Only you (verified owner) or the Admin can update these details.</p>
+      <div id="editMsg" class="alert hidden"></div>
+      <form id="editFarmForm" class="grid-3">
+        <div class="form-group">
+          <label for="editFarmName">Farm Name</label>
+          <input type="text" id="editFarmName" class="form-control" required>
+        </div>
+        <div class="form-group">
+          <label for="editCropType">Crop / Plantation Type</label>
+          <input type="text" id="editCropType" class="form-control" required>
+        </div>
+        <div class="form-group" style="display: flex; align-items: flex-end;">
+          <button type="submit" class="btn btn-primary" style="width: 100%;">Save Farm Changes</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>BioShield Farm Watch</h4>
+          <p>Simple 24/7 farm and plantation boundary alert system for Indian farmers.</p>
+        </div>
+        <div>
+          <h4>Quick Links</h4>
+          <ul class="footer-links">
+            <li><a href="/">Home</a></li>
+            <li><a href="/register">Register Farm</a></li>
+            <li><a href="/admin">Admin Portal</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Legal &amp; Data Rights</h4>
+          <ul class="footer-links">
+            <li><a href="/privacy" data-i18n="footerPrivacy">Privacy Policy</a></li>
+            <li><a href="/terms" data-i18n="footerTerms">Terms &amp; Conditions</a></li>
+            <li><a href="/refund" data-i18n="footerRefund">Refund Policy</a></li>
+            <li><a href="/data-request" data-i18n="footerDataReq">Delete or Export My Data</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        &copy; 2026 BioShield Farm Watch (bioshieldfarm.in). All rights reserved.
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script src="/js/buzzer.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script>
+    let dashMap = null;
+    let soundOn = true;
+    let camStream = null;
+    let currentFarmer = null;
+    let eventSource = null;
+    let motionTimer = null;
+    let prevFrameData = null;
+    let lastAutoTriggerAt = 0;
+    let cocoModel = null;
+
+    const ANIMAL_CLASSES = new Set([
+      'bird', 'cat', 'dog', 'horse', 'sheep', 'cow',
+      'elephant', 'bear', 'zebra', 'giraffe'
+    ]);
+
+    const ESTIMATED_WEIGHTS = {
+      person: 68, elephant: 3500, cow: 450, horse: 420,
+      bear: 180, sheep: 55, dog: 22, cat: 5, bird: 2, zebra: 300, giraffe: 800
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    async function enableMobileNotifications() {
+      if (!('Notification' in window)) {
+        alert('Notifications are not supported on this browser.');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        alert('Phone notifications enabled! Alerts will notify and vibrate even when minimized.');
+      }
+    }
+
+    function showBackgroundNotification(item) {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const title = item.entityType === 'human'
+          ? `HUMAN ENTRY: ${item.label}`
+          : `ANIMAL ENTRY: ${item.label}`;
+        const body = `${item.zoneLabel} (~${item.weightKg} kg)`;
+        navigator.serviceWorker.ready.then((reg) => {
+          reg.showNotification(title, {
+            body,
+            icon: '/favicon.svg',
+            vibrate: item.entityType === 'human' ? [300, 100, 300, 100, 300] : [600, 200, 600],
+            requireInteraction: true
+          });
+        }).catch(() => {});
+      }
+    }
+
+    function connectSse() {
+      if (eventSource) return;
+      eventSource = new EventSource('/api/events');
+      eventSource.addEventListener('intrusion', (ev) => {
+        try {
+          const item = JSON.parse(ev.data);
+          if (soundOn) {
+            if (item.entityType === 'human') window.BioShieldBuzzer.playHumanBuzzer();
+            else window.BioShieldBuzzer.playAnimalBuzzer();
+          }
+          showBackgroundNotification(item);
+          const liveBanner = document.getElementById('liveAlertBanner');
+          liveBanner.className = 'alert alert-danger';
+          liveBanner.textContent = `24/7 LIVE BOUNDARY ALERT: ${item.label} (${item.weightKg} kg) entered ${item.zoneLabel}!`;
+          loadDashboard();
+        } catch {
+          // Ignore malformed event
+        }
+      });
+    }
+
+    async function ensureAiModel() {
+      if (cocoModel) return cocoModel;
+      const box = document.getElementById('aiDetectBox');
+      box.className = 'alert alert-info';
+      box.textContent = 'Loading Human / Animal AI vision model...';
+      cocoModel = await cocoSsd.load();
+      box.textContent = 'AI vision model ready. Watching for Human or Animal movement...';
+      return cocoModel;
+    }
+
+    async function toggleMotionWatch() {
+      const btn = document.getElementById('motionWatchBtn');
+      const status = document.getElementById('motionStatus');
+      const aiBox = document.getElementById('aiDetectBox');
+      if (motionTimer) {
+        clearInterval(motionTimer);
+        motionTimer = null;
+        prevFrameData = null;
+        btn.textContent = '24/7 Auto Motion Watch: OFF';
+        status.textContent = 'Auto Motion Watch stopped.';
+        aiBox.className = 'alert alert-info';
+        aiBox.textContent = 'Live AI Detection Status: Stopped.';
+        return;
+      }
+      if (!camStream) {
+        alert('Please click "Start Live Camera" first.');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Loading AI...';
+      try {
+        await ensureAiModel();
+      } catch {
+        btn.disabled = false;
+        btn.textContent = '24/7 Auto Motion Watch: OFF';
+        alert('Could not load AI vision model. Check internet connection.');
+        return;
+      }
+      btn.disabled = false;
+      btn.textContent = '24/7 Auto Motion Watch: ON';
+      status.textContent = 'Watching live camera 24/7 for Human or Animal movement...';
+
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = 160;
+      offCanvas.height = 120;
+      const offCtx = offCanvas.getContext('2d');
+
+      motionTimer = setInterval(async () => {
+        const video = document.getElementById('liveCam');
+        if (!camStream || !video.videoWidth) return;
+        offCtx.drawImage(video, 0, 0, 160, 120);
+        const frame = offCtx.getImageData(0, 0, 160, 120).data;
+
+        if (prevFrameData) {
+          let changedPixels = 0;
+          for (let i = 0; i < frame.length; i += 16) {
+            const diff = Math.abs(frame[i] - prevFrameData[i]) +
+              Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
+              Math.abs(frame[i + 2] - prevFrameData[i + 2]);
+            if (diff > 90) changedPixels++;
+          }
+
+          if (changedPixels > 200 && Date.now() - lastAutoTriggerAt > 12000) {
+            const predictions = await cocoModel.detect(video);
+            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.45);
+            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.40);
+
+            if (person || animal) {
+              lastAutoTriggerAt = Date.now();
+              const isHuman = Boolean(person && (!animal || person.score >= animal.score));
+              const chosen = isHuman ? person : animal;
+              const label = isHuman
+                ? 'Human'
+                : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
+              const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
+
+              aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
+              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}% confidence). Sending buzzer alert...`;
+
+              const snap = captureSnapshot();
+              const formData = new FormData();
+              formData.append('entityType', isHuman ? 'human' : 'animal');
+              formData.append('label', label);
+              formData.append('weightKg', String(weightKg));
+              formData.append('zoneLabel', document.getElementById('zoneLabel').value.trim() || 'Live Camera Zone');
+              if (snap) formData.append('snapshotDataUrl', snap);
+              await fetch('/api/intrusions', { method: 'POST', body: formData });
+            } else {
+              aiBox.className = 'alert alert-info';
+              aiBox.textContent = 'Motion seen, waiting for clear Human or Animal match...';
+            }
+          }
+        }
+        prevFrameData = new Uint8ClampedArray(frame);
+      }, 1500);
+    }
+
+    function toggleSound() {
+      soundOn = !soundOn;
+      document.getElementById('soundToggleBtn').textContent = soundOn ? 'Buzzer Sound: ON' : 'Buzzer Sound: MUTE';
+    }
+
+    async function logoutFarmer() {
+      await fetch('/api/logout', { method: 'POST' });
+      window.location.href = '/login';
+    }
+
+    async function startCamera() {
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        document.getElementById('liveCam').srcObject = camStream;
+      } catch {
+        alert('Could not access camera. You can still upload a photo/video or trigger a sensor alert.');
+      }
+    }
+
+    function stopCamera() {
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+        document.getElementById('liveCam').srcObject = null;
+      }
+    }
+
+    function captureSnapshot() {
+      const video = document.getElementById('liveCam');
+      if (!camStream || !video.videoWidth) return null;
+      const canvas = document.getElementById('snapCanvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.8);
+    }
+
+    async function loadDashboard() {
+      const res = await fetch('/api/farmer/me');
+      if (res.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+      const data = await res.json();
+      currentFarmer = data.farmer;
+
+      document.getElementById('farmTitle').textContent = `${currentFarmer.farmName} (${currentFarmer.areaAcres} acres)`;
+      document.getElementById('farmerSub').textContent = `Owner: ${currentFarmer.name} | Survey: ${currentFarmer.surveyNumber} | Crop: ${currentFarmer.cropType}`;
+
+      const banner = document.getElementById('statusBanner');
+      if (currentFarmer.status === 'pending') {
+        banner.className = 'alert alert-warning';
+        banner.textContent = 'Status: Pending Admin Verification. Your buzzer and 24/7 alerts will activate as soon as Admin matches your land papers with your map boundary.';
+      } else if (currentFarmer.status === 'rejected') {
+        banner.className = 'alert alert-danger';
+        banner.textContent = `Verification Rejected: ${currentFarmer.adminNote || 'Land papers did not match the marked area.'}`;
+      } else {
+        banner.className = 'alert alert-success';
+        banner.textContent = 'Status: Approved & Active 24/7. Live satellite boundary and distinct buzzers are active.';
+        document.getElementById('sensorSection').classList.remove('hidden');
+        document.getElementById('editFarmSection').classList.remove('hidden');
+        document.getElementById('editFarmName').value = currentFarmer.farmName;
+        document.getElementById('editCropType').value = currentFarmer.cropType;
+        document.getElementById('sensorKeyBox').innerHTML = `<strong>24/7 Field Sensor / Camera API Key:</strong> <code>${currentFarmer.sensorKey || 'Generating...'}</code><br>Open <a href="/camera?key=${encodeURIComponent(currentFarmer.sensorKey || '')}" target="_blank"><strong>Field Camera Link (/camera)</strong></a> on another person's mobile to record &amp; send alerts directly to your buzzer.`;
+        connectSse();
+      }
+
+      renderMap(currentFarmer, data.intrusions, data.insights);
+      renderInsights(data.insights);
+      renderRecords(data.intrusions);
+    }
+
+    function renderMap(farmer, intrusions, insights) {
+      if (!dashMap) {
+        dashMap = L.map('dashMap').setView([15.3173, 75.7139], 6);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Esri World Imagery',
+          maxZoom: 19
+        }).addTo(dashMap);
+      }
+
+      dashMap.eachLayer((layer) => {
+        if (layer instanceof L.Polygon || layer instanceof L.CircleMarker || layer instanceof L.Circle) {
+          dashMap.removeLayer(layer);
+        }
+      });
+
+      if (farmer.polygon && farmer.polygon.length >= 3) {
+        const poly = L.polygon(farmer.polygon, { color: '#22c55e', weight: 3, fillOpacity: 0.15 }).addTo(dashMap);
+        dashMap.fitBounds(poly.getBounds(), { padding: [30, 30] });
+      }
+
+      (insights.alertZones || []).forEach((z) => {
+        if (z.count >= 2) {
+          L.circle([z.lat, z.lng], {
+            radius: 70,
+            color: '#f59e0b',
+            fillColor: '#f59e0b',
+            fillOpacity: 0.25
+          }).addTo(dashMap).bindPopup(`<strong>${z.zone}</strong><br>${z.riskLevel} (${z.count} entries)`);
+        }
+      });
+
+      intrusions.slice(0, 20).forEach((item) => {
+        const color = item.entityType === 'human' ? '#dc2626' : '#ea580c';
+        L.circleMarker([item.lat, item.lng], {
+          radius: 7,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.95
+        }).addTo(dashMap).bindPopup(
+          `<strong>${item.label}</strong> (${item.weightKg} kg)<br>${item.zoneLabel}<br>${new Date(item.createdAt).toLocaleString()}`
+        );
+      });
+    }
+
+    function renderInsights(insights) {
+      document.getElementById('statTotal').textContent = insights.total;
+      document.getElementById('statAnimal').textContent = insights.animalCount;
+      document.getElementById('statHuman').textContent = insights.humanCount;
+
+      const list = document.getElementById('alertZonesList');
+      if (!insights.alertZones || insights.alertZones.length === 0) {
+        list.textContent = 'No repeated entry zones recorded yet.';
+        return;
+      }
+      list.innerHTML = insights.alertZones.map((z) => `
+        <div style="padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; background: #fff;">
+          <strong>${z.zone}</strong>: ${z.riskLevel} (${z.count} total: ${z.animalCount} animal, ${z.humanCount} human)
+        </div>
+      `).join('');
+    }
+
+    function renderRecords(intrusions) {
+      const tbody = document.getElementById('recordsBody');
+      if (!intrusions.length) {
+        tbody.innerHTML = '<tr><td colspan="7">No intrusion records yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = intrusions.map((item) => `
+        <tr>
+          <td>${new Date(item.createdAt).toLocaleString()}</td>
+          <td><span class="badge ${item.entityType === 'human' ? 'badge-human' : 'badge-animal'}">${item.entityType}</span></td>
+          <td><strong>${item.label}</strong><br>${item.weightKg} kg</td>
+          <td>${item.zoneLabel}</td>
+          <td>
+            ${item.mediaPath
+              ? (item.mediaType === 'video'
+                ? `<video src="${item.mediaPath}" controls style="max-width: 130px; border-radius: 4px;"></video>`
+                : `<img src="${item.mediaPath}" alt="Captured entry" style="max-width: 110px; border-radius: 4px;">`)
+              : 'Sensor only'}
+          </td>
+          <td class="help-text">
+            ${item.notificationSentTo}
+            ${item.deliveryStatus ? `<br>Email: <strong>${item.deliveryStatus.email.status}</strong> | Mobile: <strong>${item.deliveryStatus.mobile.status}</strong>` : ''}
+          </td>
+          <td>
+            ${item.acknowledged
+              ? 'Acknowledged'
+              : `<button type="button" class="btn btn-secondary btn-sm" onclick="ackRecord('${item.id}')">Acknowledge</button>`}
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function ackRecord(id) {
+      await fetch(`/api/intrusions/${id}/acknowledge`, { method: 'POST' });
+      loadDashboard();
+    }
+
+    document.getElementById('editFarmForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('editMsg');
+      const res = await fetch('/api/farmer/farm', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          farmName: document.getElementById('editFarmName').value.trim(),
+          cropType: document.getElementById('editCropType').value.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = 'alert alert-danger';
+        msg.textContent = data.error || 'Update failed.';
+      } else {
+        msg.className = 'alert alert-success';
+        msg.textContent = 'Farm details updated successfully.';
+        loadDashboard();
+      }
+    });
+
+    loadDashboard();
+  </script>
+</body>
+</html>

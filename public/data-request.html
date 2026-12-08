@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Delete or Export My Data | BioShield Farm Watch</title>
+  <meta name="description" content="Request immediate export or permanent deletion of your farmer account, land papers, and intrusion logs.">
+  <link rel="canonical" href="https://bioshieldfarm.in/data-request">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand"><img src="/favicon.svg" alt="BioShield Logo"><span data-i18n="brandName">BioShield Farm Watch</span></a>
+      <div class="header-controls">
+        <select id="langSelect" class="lang-select" aria-label="Select Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
+          <option value="kn">ಕನ್ನಡ (Kannada)</option>
+        </select>
+        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
+      </div>
+      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
+        <a href="/" data-i18n="navHome">Home</a>
+        <a href="/register" data-i18n="navRegister">Register Farm</a>
+        <a href="/login" data-i18n="navLogin">Farmer Login</a>
+        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
+        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" style="max-width: 620px;">
+    <section class="card">
+      <h1>Data Deletion &amp; Export Request</h1>
+      <p class="help-text">You have full control over your farm data. Export a JSON copy of your records or permanently delete your account, land papers, and logs.</p>
+
+      <div id="reqMsg" class="alert hidden"></div>
+
+      <form id="dataReqForm">
+        <div class="form-group">
+          <label for="reqEmail">Registered Email ID</label>
+          <input type="email" id="reqEmail" class="form-control" required>
+        </div>
+        <div class="form-group">
+          <label for="reqMobile">Registered 10-Digit Mobile Number</label>
+          <input type="tel" id="reqMobile" class="form-control" required maxlength="10">
+        </div>
+        <div class="form-group">
+          <label for="reqType">Request Type</label>
+          <select id="reqType" class="form-control">
+            <option value="export">Export My Data (Download JSON)</option>
+            <option value="delete">Permanently Delete My Account &amp; Land Papers</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="reqReason">Reason (Optional)</label>
+          <input type="text" id="reqReason" class="form-control">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Submit Request</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        &copy; 2026 BioShield Farm Watch (bioshieldfarm.in). <a href="/privacy" style="color: #d8f3dc;">Privacy</a> | <a href="/terms" style="color: #d8f3dc;">Terms</a> | <a href="/refund" style="color: #d8f3dc;">Refund</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/i18n.js"></script>
+  <script>
+    document.getElementById('dataReqForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('reqMsg');
+      msg.className = 'alert hidden';
+
+      const requestType = document.getElementById('reqType').value;
+      const res = await fetch('/api/data-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: document.getElementById('reqEmail').value.trim(),
+          mobile: document.getElementById('reqMobile').value.trim(),
+          requestType,
+          reason: document.getElementById('reqReason').value.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = 'alert alert-danger';
+        msg.textContent = data.error || 'Request failed.';
+        return;
+      }
+
+      msg.className = 'alert alert-success';
+      msg.textContent = data.message;
+
+      if (requestType === 'export' && data.exportData) {
+        const blob = new Blob([JSON.stringify(data.exportData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'bioshield-my-data.json';
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    });
+  </script>
+</body>
+</html>

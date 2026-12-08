@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Field Camera Sensor | BioShield Farm Watch</title>
+  <meta name="description" content="Connect any mobile phone as an automatic 24/7 Human and Animal boundary camera.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <img src="/favicon.svg" alt="BioShield Logo">
+        <span data-i18n="brandName">BioShield Farm Watch</span>
+      </a>
+      <div class="header-controls">
+        <select id="langSelect" class="lang-select" aria-label="Select Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
+          <option value="kn">ಕನ್ನಡ (Kannada)</option>
+        </select>
+        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
+      </div>
+      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
+        <a href="/" data-i18n="navHome">Home</a>
+        <a href="/register" data-i18n="navRegister">Register Farm</a>
+        <a href="/login" data-i18n="navLogin">Farmer Login</a>
+        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
+        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" style="max-width: 640px;">
+    <section class="card">
+      <h1>24/7 Field Boundary Camera (Auto AI)</h1>
+      <p class="help-text">Point this mobile camera at your farm boundary. It automatically detects whether a <strong>Human</strong> or an <strong>Animal</strong> enters and immediately rings the matching buzzer on the farmer's registered mobile.</p>
+
+      <div id="camMsg" class="alert hidden"></div>
+
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="sensorKey">Farm Sensor Key</label>
+          <input type="text" id="sensorKey" class="form-control" placeholder="bsk_...">
+        </div>
+        <div class="form-group">
+          <label for="camZone">Camera Location / Gate</label>
+          <input type="text" id="camZone" class="form-control" value="Boundary Camera 1">
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="startFieldCam()">1. Start Camera</button>
+        <button type="button" id="autoBtn" class="btn btn-primary btn-sm" onclick="toggleAutoWatch()">2. 24/7 Auto Motion Watch: OFF</button>
+      </div>
+
+      <video id="fieldVideo" autoplay playsinline muted style="width: 100%; max-height: 320px; background: #111827; border-radius: 6px;"></video>
+      <canvas id="fieldCanvas" class="hidden"></canvas>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">&copy; 2026 BioShield Farm Watch (bioshieldfarm.in).</div>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script>
+    let stream = null;
+    let watchTimer = null;
+    let prevFrame = null;
+    let lastSent = 0;
+    let cocoModel = null;
+
+    const ANIMAL_CLASSES = new Set([
+      'bird', 'cat', 'dog', 'horse', 'sheep', 'cow',
+      'elephant', 'bear', 'zebra', 'giraffe'
+    ]);
+    const ESTIMATED_WEIGHTS = {
+      person: 68, elephant: 3500, cow: 450, horse: 420,
+      bear: 180, sheep: 55, dog: 22, cat: 5, bird: 2, zebra: 300, giraffe: 800
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('key')) {
+      document.getElementById('sensorKey').value = params.get('key');
+    }
+
+    function showStatus(text, isErr) {
+      const box = document.getElementById('camMsg');
+      box.className = isErr ? 'alert alert-danger' : 'alert alert-success';
+      box.textContent = text;
+    }
+
+    async function startFieldCam() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        document.getElementById('fieldVideo').srcObject = stream;
+        showStatus('Camera started! Now tap "2. 24/7 Auto Motion Watch".', false);
+      } catch (err) {
+        showStatus('Camera access requires HTTPS on mobile browsers (' + err.message + ').', true);
+      }
+    }
+
+    async function sendDetection(blob, entityType, label, weightKg) {
+      const key = document.getElementById('sensorKey').value.trim();
+      if (!key) {
+        showStatus('Please enter the Farm Sensor Key.', true);
+        return;
+      }
+      const fd = new FormData();
+      fd.append('entityType', entityType);
+      fd.append('label', label);
+      fd.append('weightKg', String(weightKg));
+      fd.append('zoneLabel', document.getElementById('camZone').value.trim() || 'Boundary Camera');
+      fd.append('media', blob, 'auto-capture.jpg');
+
+      try {
+        const res = await fetch('/api/sensor/detect', {
+          method: 'POST',
+          headers: { 'x-sensor-key': key },
+          body: fd
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showStatus(data.error || 'Failed to send alert.', true);
+          return;
+        }
+        showStatus(`${label} detected! Buzzer alert sent to farmer's registered mobile.`, false);
+      } catch {
+        showStatus('Network error sending alert.', true);
+      }
+    }
+
+    async function toggleAutoWatch() {
+      const btn = document.getElementById('autoBtn');
+      if (watchTimer) {
+        clearInterval(watchTimer);
+        watchTimer = null;
+        prevFrame = null;
+        btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
+        return;
+      }
+      if (!stream) {
+        showStatus('Start the camera first.', true);
+        return;
+      }
+      if (!cocoModel) {
+        btn.disabled = true;
+        btn.textContent = 'Loading AI...';
+        try {
+          cocoModel = await cocoSsd.load();
+        } catch {
+          btn.disabled = false;
+          btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
+          showStatus('Could not load AI vision model.', true);
+          return;
+        }
+        btn.disabled = false;
+      }
+
+      btn.textContent = '2. 24/7 Auto Motion Watch: ON';
+      showStatus('24/7 Auto Motion Watch active! Judging Human vs Animal automatically.', false);
+
+      const off = document.createElement('canvas');
+      off.width = 160;
+      off.height = 120;
+      const ctx = off.getContext('2d');
+
+      watchTimer = setInterval(async () => {
+        const video = document.getElementById('fieldVideo');
+        if (!stream || !video.videoWidth) return;
+        ctx.drawImage(video, 0, 0, 160, 120);
+        const frame = ctx.getImageData(0, 0, 160, 120).data;
+
+        if (prevFrame) {
+          let changed = 0;
+          for (let i = 0; i < frame.length; i += 16) {
+            const d = Math.abs(frame[i] - prevFrame[i]) +
+              Math.abs(frame[i + 1] - prevFrame[i + 1]) +
+              Math.abs(frame[i + 2] - prevFrame[i + 2]);
+            if (d > 90) changed++;
+          }
+          if (changed > 200 && Date.now() - lastSent > 12000) {
+            const predictions = await cocoModel.detect(video);
+            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.45);
+            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.40);
+
+            if (person || animal) {
+              lastSent = Date.now();
+              const isHuman = Boolean(person && (!animal || person.score >= animal.score));
+              const chosen = isHuman ? person : animal;
+              const label = isHuman
+                ? 'Human'
+                : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
+              const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
+
+              const snapCanvas = document.getElementById('fieldCanvas');
+              snapCanvas.width = video.videoWidth;
+              snapCanvas.height = video.videoHeight;
+              snapCanvas.getContext('2d').drawImage(video, 0, 0);
+              snapCanvas.toBlob((blob) => {
+                if (blob) sendDetection(blob, isHuman ? 'human' : 'animal', label, weightKg);
+              }, 'image/jpeg', 0.85);
+            }
+          }
+        }
+        prevFrame = new Uint8ClampedArray(frame);
+      }, 1500);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "name": "bioshield-farm-watch",
+  "version": "1.0.0",
+  "description": "24/7 Farm and Plantation Animal and Human Intrusion Alert System with Satellite Map Verification",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "agriculture",
+    "farm-security",
+    "satellite-map",
+    "animal-intrusion"
+  ],
+  "author": "BioShield Engineering Project",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "multer": "^2.0.0",
+    "nodemailer": "^10.6.4"
+  }
+}
