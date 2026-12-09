@@ -11,6 +11,50 @@
   <meta name="theme-color" content="#1b4332">
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    .dash-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 230px;
+      gap: 20px;
+      align-items: start;
+    }
+    .right-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: sticky;
+      top: 16px;
+    }
+    .right-sidebar a,
+    .right-sidebar button {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--primary);
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      display: block;
+    }
+    .right-sidebar a:hover,
+    .right-sidebar button:hover {
+      background: var(--primary);
+      color: #ffffff;
+      text-decoration: none;
+    }
+    @media (max-width: 860px) {
+      .dash-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
 <body>
   <header class="site-header">
@@ -25,33 +69,20 @@
           <option value="hi">हिन्दी (Hindi)</option>
           <option value="kn">ಕನ್ನಡ (Kannada)</option>
         </select>
-        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
       </div>
-      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
-        <a href="/" data-i18n="navHome">Home</a>
-        <a href="/register" data-i18n="navRegister">Register Farm</a>
-        <a href="/login" data-i18n="navLogin">Farmer Login</a>
-        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
-        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
-      </nav>
     </div>
   </header>
 
   <main class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+    <div class="dash-layout">
       <div>
-        <h1 style="margin: 0;" id="farmTitle">Farm Live Monitor</h1>
-        <p class="help-text" id="farmerSub">Loading your farm status...</p>
-      </div>
-      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-        <button type="button" id="unlockAudioBtn" class="btn btn-warning btn-sm" onclick="activateMobileBuzzer()">Tap to Enable Buzzer &amp; Notifications</button>
-        <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
-      </div>
-    </div>
+        <div style="margin-bottom: 14px;">
+          <h1 style="margin: 0;" id="farmTitle">Farm Live Monitor</h1>
+          <p class="help-text" id="farmerSub">Loading your farm status...</p>
+        </div>
 
-    <div id="statusBanner" class="alert hidden"></div>
-    <div id="liveAlertBanner" class="alert alert-danger hidden"></div>
+        <div id="statusBanner" class="alert hidden"></div>
+        <div id="liveAlertBanner" class="alert alert-danger hidden"></div>
 
     <!-- SATELLITE MAP + INSIGHTS -->
     <div class="grid-2">
@@ -93,7 +124,6 @@
             <button type="button" class="btn btn-secondary btn-sm" onclick="startCamera()">Start Live Camera</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="stopCamera()">Stop Camera</button>
             <button type="button" id="motionWatchBtn" class="btn btn-primary btn-sm" onclick="toggleMotionWatch()">24/7 Auto Motion Watch: OFF</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="enableMobileNotifications()">Enable Phone Notifications</button>
           </div>
           <p class="help-text" id="motionStatus">Turn on Auto Motion Watch to automatically detect Human vs Animal on live camera.</p>
           <video id="liveCam" autoplay playsinline muted style="width: 100%; max-height: 260px; background: #111827; border-radius: 6px;"></video>
@@ -155,6 +185,22 @@
         </div>
       </form>
     </section>
+      </div>
+
+      <!-- RIGHT-SIDE VERTICAL NAVIGATION TABS -->
+      <aside class="right-sidebar" aria-label="Dashboard Tabs">
+        <strong style="color: var(--primary); font-size: 0.95rem;">Dashboard Menu</strong>
+        <a href="#dashMap">1. Live Satellite Map</a>
+        <a href="#alertZonesList">2. Activity Insights</a>
+        <a href="#sensorSection">3. Live Camera &amp; Key</a>
+        <a href="#recordsBody">4. Entry History</a>
+        <a href="#editFarmSection">5. Edit Farm Details</a>
+        <a href="/camera" target="_blank">6. Mobile Webcam Login</a>
+        <button type="button" id="soundToggleBtn" onclick="toggleSound()">Buzzer Sound: ON</button>
+        <a href="/">Home</a>
+        <button type="button" onclick="logoutFarmer()" style="background: #fee2e2; color: #991b1b;">Logout</button>
+      </aside>
+    </div>
   </main>
 
   <footer class="site-footer">
@@ -220,43 +266,14 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
-    async function enableMobileNotifications() {
-      if (!('Notification' in window)) {
-        alert('Notifications are not supported on this browser.');
-        return;
-      }
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        alert('Phone notifications enabled! Alerts will notify and vibrate even when minimized.');
-      }
-    }
-
     function showBackgroundNotification(item) {
       const title = item.entityType === 'human'
         ? `HUMAN ENTRY: ${item.label}`
         : `ANIMAL ENTRY: ${item.label}`;
-      const body = `${item.zoneLabel} (~${item.weightKg} kg)`;
       document.title = `ALERT: ${title} | BioShield`;
       setTimeout(() => {
         document.title = '24/7 Live Farm Monitor | BioShield Farm Watch';
       }, 8000);
-
-      if ('Notification' in window && Notification.permission === 'granted') {
-        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
-          navigator.serviceWorker.ready.then((reg) => {
-            reg.showNotification(title, {
-              body,
-              icon: '/favicon.svg',
-              vibrate: item.entityType === 'human' ? [300, 100, 300, 100, 300] : [600, 200, 600],
-              requireInteraction: true
-            });
-          }).catch(() => {
-            new Notification(title, { body, icon: '/favicon.svg' });
-          });
-        } else {
-          new Notification(title, { body, icon: '/favicon.svg' });
-        }
-      }
     }
 
     function triggerBuzzerForIntrusion(item) {
@@ -415,23 +432,6 @@
           busy = false;
         }
       }, 500);
-    }
-
-    async function activateMobileBuzzer() {
-      window.BioShieldBuzzer.unlock();
-      soundOn = true;
-      document.getElementById('soundToggleBtn').textContent = 'Buzzer Sound: ON';
-      if ('Notification' in window && Notification.permission !== 'granted') {
-        try {
-          await Notification.requestPermission();
-        } catch {
-          // Ignore permission prompt error
-        }
-      }
-      const btn = document.getElementById('unlockAudioBtn');
-      btn.className = 'btn btn-primary btn-sm';
-      btn.textContent = 'Buzzer & Notifications: READY';
-      window.BioShieldBuzzer.playAnimalBuzzer();
     }
 
     function toggleSound() {

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Field Camera Sensor | BioShield Farm Watch</title>
-  <meta name="description" content="Connect any mobile phone as an automatic 24/7 Human and Animal boundary camera.">
+  <title>Mobile Webcam Login | BioShield Farm Watch</title>
+  <meta name="description" content="Log in with your farmer account to turn any mobile phone into an instant 24/7 boundary webcam.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1b4332">
@@ -23,56 +23,62 @@
           <option value="hi">हिन्दी (Hindi)</option>
           <option value="kn">ಕನ್ನಡ (Kannada)</option>
         </select>
-        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
       </div>
-      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
-        <a href="/" data-i18n="navHome">Home</a>
-        <a href="/register" data-i18n="navRegister">Register Farm</a>
-        <a href="/login" data-i18n="navLogin">Farmer Login</a>
-        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
-        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
-      </nav>
     </div>
   </header>
 
-  <main class="container" style="max-width: 640px;">
-    <section class="card">
-      <h1>24/7 Field Boundary Camera (Auto AI)</h1>
-      <p class="help-text">Point this mobile camera at your farm boundary. It automatically detects whether a <strong>Human</strong> or an <strong>Animal</strong> enters and immediately rings the matching buzzer on the farmer's registered mobile.</p>
+  <main class="container" style="max-width: 560px;">
+    <!-- LOGIN SECTION (SHOWN IF NO SENSOR KEY) -->
+    <section id="camLoginCard" class="card">
+      <h1>Mobile Webcam Login</h1>
+      <p class="help-text">Log in with your farmer account. This phone will act only as a silent boundary webcam and ring the buzzer on your registered mobile and laptop as soon as motion is detected.</p>
 
-      <div id="camMsg" class="alert hidden"></div>
+      <div id="camLoginMsg" class="alert hidden"></div>
 
-      <div class="grid-2">
+      <form id="camLoginForm">
         <div class="form-group">
-          <label for="sensorKey">Farm Sensor Key</label>
-          <input type="text" id="sensorKey" class="form-control" placeholder="bsk_...">
+          <label for="camEmail">Farmer Email ID</label>
+          <input type="email" id="camEmail" class="form-control" required placeholder="farmer@example.com">
         </div>
         <div class="form-group">
-          <label for="camZone">Camera Location / Gate</label>
-          <input type="text" id="camZone" class="form-control" value="Boundary Camera 1">
+          <label for="camMobile">Registered 10-Digit Mobile Number</label>
+          <input type="tel" id="camMobile" class="form-control" required maxlength="10" pattern="[0-9]{10}" placeholder="9876543210">
         </div>
+        <div class="form-group">
+          <label for="camPassword">Password</label>
+          <input type="password" id="camPassword" class="form-control" required minlength="6">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Login &amp; Start Webcam</button>
+      </form>
+    </section>
+
+    <!-- SILENT WEBCAM SECTION -->
+    <section id="camWatchCard" class="card hidden">
+      <h1>Live Boundary Webcam</h1>
+      <p class="help-text">Silent webcam mode: detects movement in under 1 second and sends the buzzer to your registered mobile and laptop.</p>
+
+      <div id="camMsg" class="alert alert-info">Starting camera...</div>
+
+      <div class="form-group">
+        <label for="camZone">Camera Location / Gate</label>
+        <input type="text" id="camZone" class="form-control" value="Boundary Camera 1">
       </div>
 
       <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="startFieldCam()">1. Start Camera</button>
-        <button type="button" id="autoBtn" class="btn btn-primary btn-sm" onclick="toggleAutoWatch()">2. 24/7 Auto Motion Watch: OFF</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="startFieldCam()">Restart Camera</button>
+        <button type="button" id="autoBtn" class="btn btn-primary btn-sm" onclick="toggleAutoWatch()">24/7 Motion Watch: ON</button>
       </div>
 
-      <video id="fieldVideo" autoplay playsinline muted style="width: 100%; max-height: 320px; background: #111827; border-radius: 6px;"></video>
+      <video id="fieldVideo" autoplay playsinline muted style="width: 100%; max-height: 340px; background: #111827; border-radius: 6px;"></video>
       <canvas id="fieldCanvas" class="hidden"></canvas>
     </section>
   </main>
-
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-bottom">&copy; 2026 BioShield Farm Watch (bioshieldfarm.in).</div>
-    </div>
-  </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <script src="/js/i18n.js"></script>
   <script>
+    let activeSensorKey = new URLSearchParams(window.location.search).get('key') || '';
     let stream = null;
     let watchTimer = null;
     let prevFrame = null;
@@ -88,143 +94,189 @@
       bear: 180, sheep: 55, dog: 22, cat: 5, bird: 2, zebra: 300, giraffe: 800
     };
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('key')) {
-      document.getElementById('sensorKey').value = params.get('key');
+    // Preload AI in background without blocking instant pixel-motion detection
+    window.addEventListener('load', () => {
+      if (typeof cocoSsd !== 'undefined') {
+        cocoSsd.load({ base: 'lite_mobilenet_v2' }).then((m) => { cocoModel = m; }).catch(() => {});
+      }
+      if (activeSensorKey) {
+        enterWebcamMode();
+      }
+    });
+
+    function showStatus(text, type) {
+      const box = document.getElementById('camMsg');
+      box.className = 'alert ' + (type === 'err' ? 'alert-danger' : type === 'ok' ? 'alert-success' : 'alert-info');
+      box.textContent = text;
     }
 
-    function showStatus(text, isErr) {
-      const box = document.getElementById('camMsg');
-      box.className = isErr ? 'alert alert-danger' : 'alert alert-success';
-      box.textContent = text;
+    document.getElementById('camLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('camLoginMsg');
+      msg.className = 'alert hidden';
+
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: document.getElementById('camEmail').value.trim(),
+          mobile: document.getElementById('camMobile').value.trim(),
+          password: document.getElementById('camPassword').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = 'alert alert-danger';
+        msg.textContent = data.error || 'Login failed.';
+        return;
+      }
+      if (data.farmer.status !== 'approved') {
+        msg.className = 'alert alert-warning';
+        msg.textContent = 'Your farm is pending Admin approval. Alerts activate after approval.';
+        return;
+      }
+      activeSensorKey = data.farmer.sensorKey;
+      enterWebcamMode();
+    });
+
+    async function enterWebcamMode() {
+      document.getElementById('camLoginCard').classList.add('hidden');
+      document.getElementById('camWatchCard').classList.remove('hidden');
+      await startFieldCam();
+      startInstantMotionWatch();
     }
 
     async function startFieldCam() {
       try {
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+        }
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment' },
           audio: false
         });
         document.getElementById('fieldVideo').srcObject = stream;
-        showStatus('Camera started! Now tap "2. 24/7 Auto Motion Watch".', false);
+        showStatus('Camera active! Instant motion detection is running.', 'ok');
       } catch (err) {
-        showStatus('Camera access requires HTTPS on mobile browsers (' + err.message + ').', true);
+        showStatus('Please allow Camera permission in your browser (' + err.message + ').', 'err');
       }
     }
 
     async function sendDetection(blob, entityType, label, weightKg) {
-      const key = document.getElementById('sensorKey').value.trim();
-      if (!key) {
-        showStatus('Please enter the Farm Sensor Key.', true);
-        return;
-      }
+      if (!activeSensorKey) return;
       const fd = new FormData();
       fd.append('entityType', entityType);
       fd.append('label', label);
       fd.append('weightKg', String(weightKg));
       fd.append('zoneLabel', document.getElementById('camZone').value.trim() || 'Boundary Camera');
-      fd.append('media', blob, 'auto-capture.jpg');
+      fd.append('media', blob, 'motion-capture.jpg');
 
       try {
         const res = await fetch('/api/sensor/detect', {
           method: 'POST',
-          headers: { 'x-sensor-key': key },
+          headers: { 'x-sensor-key': activeSensorKey },
           body: fd
         });
-        const data = await res.json();
-        if (!res.ok) {
-          showStatus(data.error || 'Failed to send alert.', true);
-          return;
+        if (res.ok) {
+          showStatus(`${label} detected! Buzzer sent to farmer's registered mobile and laptop.`, 'ok');
         }
-        showStatus(`${label} detected! Buzzer alert sent to farmer's registered mobile.`, false);
       } catch {
-        showStatus('Network error sending alert.', true);
+        // Ignore transient network blip
       }
     }
 
-    // Preload fast AI model immediately when page opens
-    window.addEventListener('load', () => {
-      if (typeof cocoSsd !== 'undefined' && !cocoModel) {
-        cocoSsd.load({ base: 'lite_mobilenet_v2' }).then((m) => {
-          cocoModel = m;
-        }).catch(() => {});
-      }
-    });
-
-    async function toggleAutoWatch() {
+    function startInstantMotionWatch() {
+      if (watchTimer) clearInterval(watchTimer);
       const btn = document.getElementById('autoBtn');
-      if (watchTimer) {
-        clearInterval(watchTimer);
-        watchTimer = null;
-        prevFrame = null;
-        btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
-        return;
-      }
-      if (!stream) {
-        showStatus('Start the camera first.', true);
-        return;
-      }
-      if (!cocoModel) {
-        btn.disabled = true;
-        btn.textContent = 'Starting AI...';
-        try {
-          cocoModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
-        } catch {
-          btn.disabled = false;
-          btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
-          showStatus('Could not load AI vision model.', true);
-          return;
-        }
-        btn.disabled = false;
-      }
+      btn.textContent = '24/7 Motion Watch: ON';
 
-      btn.textContent = '2. 24/7 Auto Motion Watch: ON';
-      showStatus('24/7 Auto Motion Watch active! Instant Human & Animal detection running...', false);
+      const motionCanvas = document.createElement('canvas');
+      motionCanvas.width = 96;
+      motionCanvas.height = 72;
+      const mCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
 
+      const aiCanvas = document.createElement('canvas');
+      const aiCtx = aiCanvas.getContext('2d');
       let busy = false;
-      const detectCanvas = document.createElement('canvas');
-      const detectCtx = detectCanvas.getContext('2d');
 
+      // Fast 200ms loop: detects any movement in < 0.5s!
       watchTimer = setInterval(async () => {
         if (busy) return;
         const video = document.getElementById('fieldVideo');
         if (!stream || !video.videoWidth || !video.videoHeight) return;
         busy = true;
         try {
-          if (Date.now() - lastSent > 5000) {
-            // Draw to 2D canvas for 100% reliable mobile WebGL inference
-            const scale = Math.min(1, 320 / video.videoWidth);
-            detectCanvas.width = Math.round(video.videoWidth * scale);
-            detectCanvas.height = Math.round(video.videoHeight * scale);
-            detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+          mCtx.drawImage(video, 0, 0, 96, 72);
+          const frame = mCtx.getImageData(0, 0, 96, 72).data;
 
-            const predictions = await cocoModel.detect(detectCanvas);
-            const sorted = predictions.sort((a, b) => b.score - a.score);
-            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
-            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
-
-            if (person || animal) {
-              lastSent = Date.now();
-              const isHuman = Boolean(person);
-              const chosen = isHuman ? person : animal;
-              const label = isHuman
-                ? 'Human'
-                : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
-              const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
-
-              const snapCanvas = document.getElementById('fieldCanvas');
-              snapCanvas.width = video.videoWidth;
-              snapCanvas.height = video.videoHeight;
-              snapCanvas.getContext('2d').drawImage(video, 0, 0);
-              snapCanvas.toBlob((blob) => {
-                if (blob) sendDetection(blob, isHuman ? 'human' : 'animal', label, weightKg);
-              }, 'image/jpeg', 0.85);
+          let changed = 0;
+          if (prevFrame) {
+            for (let i = 0; i < frame.length; i += 12) {
+              const d = Math.abs(frame[i] - prevFrame[i]) +
+                Math.abs(frame[i + 1] - prevFrame[i + 1]) +
+                Math.abs(frame[i + 2] - prevFrame[i + 2]);
+              if (d > 55) changed++;
             }
+          }
+          prevFrame = new Uint8ClampedArray(frame);
+
+          if (changed > 45 && Date.now() - lastSent > 4000) {
+            lastSent = Date.now();
+            let entityType = 'animal';
+            let label = 'Moving Intruder';
+            let weightKg = 70;
+
+            // If AI model is already loaded, classify Human vs Animal fast (no waiting if not ready)
+            if (cocoModel) {
+              try {
+                const scale = Math.min(1, 280 / video.videoWidth);
+                aiCanvas.width = Math.round(video.videoWidth * scale);
+                aiCanvas.height = Math.round(video.videoHeight * scale);
+                aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
+                const preds = await cocoModel.detect(aiCanvas);
+                const sorted = preds.sort((a, b) => b.score - a.score);
+                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.32);
+                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
+                if (person) {
+                  entityType = 'human';
+                  label = 'Human';
+                  weightKg = 68;
+                } else if (animal) {
+                  entityType = 'animal';
+                  label = animal.class.charAt(0).toUpperCase() + animal.class.slice(1);
+                  weightKg = ESTIMATED_WEIGHTS[animal.class] || 90;
+                }
+              } catch {
+                // Fallback to motion alert
+              }
+            }
+
+            const snapCanvas = document.getElementById('fieldCanvas');
+            snapCanvas.width = video.videoWidth;
+            snapCanvas.height = video.videoHeight;
+            snapCanvas.getContext('2d').drawImage(video, 0, 0);
+            snapCanvas.toBlob((blob) => {
+              if (blob) sendDetection(blob, entityType, label, weightKg);
+            }, 'image/jpeg', 0.8);
           }
         } finally {
           busy = false;
         }
-      }, 500);
+      }, 200);
+    }
+
+    function toggleAutoWatch() {
+      const btn = document.getElementById('autoBtn');
+      if (watchTimer) {
+        clearInterval(watchTimer);
+        watchTimer = null;
+        prevFrame = null;
+        btn.textContent = '24/7 Motion Watch: OFF';
+        showStatus('Motion Watch paused.', 'info');
+      } else {
+        startInstantMotionWatch();
+        showStatus('Instant Motion Watch resumed.', 'ok');
+      }
     }
   </script>
 </body>
