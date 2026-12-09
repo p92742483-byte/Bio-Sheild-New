@@ -1,3 +1,7 @@
+databases:
+  - name: bioshield-db
+    plan: free
+
 services:
   - type: web
     name: bioshield-farm-watch
@@ -8,6 +12,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bioshield-db
+          property: connectionString
       - key: ADMIN_PIN
         value: "2468"
       - key: SESSION_SECRET

@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const { readDb, writeDb } = require('./lib/store');
+const { initStore, readDb, writeDb } = require('./lib/store');
 const {
   hashPassword,
   verifyPassword,
@@ -198,6 +198,14 @@ app.post('/api/register', uploadPaper.single('landPaper'), (req, res) => {
       return res.status(409).json({ error: 'An account with this email or mobile number already exists.' });
     }
 
+    if (process.env.DATABASE_URL && req.file) {
+      const buf = fs.readFileSync(req.file.path);
+      db.files[req.file.filename] = {
+        mimeType: req.file.mimetype || 'application/octet-stream',
+        base64: buf.toString('base64')
+      };
+    }
+
     const coverageWarning = checkSatelliteCoverage(polygon);
     const farmer = {
       id: `frm_${crypto.randomBytes(6).toString('hex')}`,
@@ -367,11 +375,17 @@ app.get('/api/papers/:farmerId', (req, res) => {
     return res.status(404).json({ error: 'Document not found.' });
   }
 
-  const fullPath = path.join(PAPERS_DIR, path.basename(farmer.landPaperPath));
-  if (!fs.existsSync(fullPath)) {
-    return res.status(404).json({ error: 'File missing on server.' });
+  const filename = path.basename(farmer.landPaperPath);
+  const fullPath = path.join(PAPERS_DIR, filename);
+  if (fs.existsSync(fullPath)) {
+    return res.sendFile(fullPath);
   }
-  res.sendFile(fullPath);
+  if (db.files && db.files[filename]) {
+    const fileRec = db.files[filename];
+    res.setHeader('Content-Type', fileRec.mimeType || 'application/octet-stream');
+    return res.send(Buffer.from(fileRec.base64, 'base64'));
+  }
+  return res.status(404).json({ error: 'File missing on server.' });
 });
 
 // Securely serve intrusion media (only owner or admin)
@@ -385,11 +399,18 @@ app.get('/api/media/:farmerId/:filename', (req, res) => {
     return res.status(403).json({ error: 'Access denied.' });
   }
 
-  const fullPath = path.join(MEDIA_DIR, path.basename(req.params.filename));
-  if (!fs.existsSync(fullPath)) {
-    return res.status(404).json({ error: 'Media not found.' });
+  const filename = path.basename(req.params.filename);
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (fs.existsSync(fullPath)) {
+    return res.sendFile(fullPath);
   }
-  res.sendFile(fullPath);
+  const db = readDb();
+  if (db.files && db.files[filename]) {
+    const fileRec = db.files[filename];
+    res.setHeader('Content-Type', fileRec.mimeType || 'image/jpeg');
+    return res.send(Buffer.from(fileRec.base64, 'base64'));
+  }
+  return res.status(404).json({ error: 'Media not found.' });
 });
 
 // Shared helper to record an intrusion, push 24/7 SSE buzzer, and dispatch Email/Mobile alerts
@@ -421,6 +442,14 @@ async function recordAndAlert(farmer, { entityType, label, weightKg, lat, lng, z
   intrusion.deliveryStatus = deliveryStatus;
 
   const db = readDb();
+  if (process.env.DATABASE_URL && mediaFilename && mediaFilePath && fs.existsSync(mediaFilePath)) {
+    const ext = path.extname(mediaFilename).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webm' ? 'video/webm' : ext === '.mp4' ? 'video/mp4' : 'image/jpeg';
+    db.files[path.basename(mediaFilename)] = {
+      mimeType: mime,
+      base64: fs.readFileSync(mediaFilePath).toString('base64')
+    };
+  }
   db.intrusions.push(intrusion);
   writeDb(db);
 
@@ -640,8 +669,10 @@ app.post('/api/data-request', (req, res) => {
 
   // Delete request: immediately remove farmer, intrusions, and uploaded land paper
   if (farmer.landPaperPath) {
-    const p = path.join(PAPERS_DIR, path.basename(farmer.landPaperPath));
+    const fname = path.basename(farmer.landPaperPath);
+    const p = path.join(PAPERS_DIR, fname);
     if (fs.existsSync(p)) fs.unlinkSync(p);
+    if (db.files && db.files[fname]) delete db.files[fname];
   }
   db.intrusions = db.intrusions.filter((i) => i.farmerId !== farmer.id);
   db.farmers = db.farmers.filter((f) => f.id !== farmer.id);
@@ -686,6 +717,13 @@ app.use((_req, res) => {
   res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`BioShield Farm Watch running at http://localhost:${PORT}`);
-});
+initStore()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`BioShield Farm Watch running at http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Failed to initialize storage:', err);
+    process.exit(1);
+  });

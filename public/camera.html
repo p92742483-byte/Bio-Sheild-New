@@ -157,7 +157,7 @@
         btn.disabled = true;
         btn.textContent = 'Loading AI...';
         try {
-          cocoModel = await cocoSsd.load();
+          cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' });
         } catch {
           btn.disabled = false;
           btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
@@ -190,13 +190,17 @@
             if (d > 90) changed++;
           }
           if (changed > 200 && Date.now() - lastSent > 12000) {
-            const predictions = await cocoModel.detect(video);
-            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.45);
-            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.40);
+            const p1 = await cocoModel.detect(video);
+            await new Promise((r) => setTimeout(r, 250));
+            const p2 = await cocoModel.detect(video);
+            const predictions = [...p1, ...p2].sort((a, b) => b.score - a.score);
+
+            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.42);
+            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.62);
 
             if (person || animal) {
               lastSent = Date.now();
-              const isHuman = Boolean(person && (!animal || person.score >= animal.score));
+              const isHuman = Boolean(person);
               const chosen = isHuman ? person : animal;
               const label = isHuman
                 ? 'Human'

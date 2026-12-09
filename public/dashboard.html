@@ -268,8 +268,8 @@
       if (cocoModel) return cocoModel;
       const box = document.getElementById('aiDetectBox');
       box.className = 'alert alert-info';
-      box.textContent = 'Loading Human / Animal AI vision model...';
-      cocoModel = await cocoSsd.load();
+      box.textContent = 'Loading accurate Human / Animal AI vision model...';
+      cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' });
       box.textContent = 'AI vision model ready. Watching for Human or Animal movement...';
       return cocoModel;
     }
@@ -328,13 +328,18 @@
           }
 
           if (changedPixels > 200 && Date.now() - lastAutoTriggerAt > 12000) {
-            const predictions = await cocoModel.detect(video);
-            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.45);
-            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.40);
+            const p1 = await cocoModel.detect(video);
+            await new Promise((r) => setTimeout(r, 250));
+            const p2 = await cocoModel.detect(video);
+            const predictions = [...p1, ...p2].sort((a, b) => b.score - a.score);
+
+            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.42);
+            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.62);
 
             if (person || animal) {
               lastAutoTriggerAt = Date.now();
-              const isHuman = Boolean(person && (!animal || person.score >= animal.score));
+              // Prioritize Human whenever a person is detected so close-up faces/clothing are never misread as dog
+              const isHuman = Boolean(person);
               const chosen = isHuman ? person : animal;
               const label = isHuman
                 ? 'Human'
