@@ -11,50 +11,6 @@
   <meta name="theme-color" content="#1b4332">
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <style>
-    .dash-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 230px;
-      gap: 20px;
-      align-items: start;
-    }
-    .right-sidebar {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      position: sticky;
-      top: 16px;
-    }
-    .right-sidebar a,
-    .right-sidebar button {
-      width: 100%;
-      text-align: left;
-      padding: 10px 12px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--surface-alt);
-      color: var(--primary);
-      font-weight: 600;
-      font-size: 0.92rem;
-      cursor: pointer;
-      display: block;
-    }
-    .right-sidebar a:hover,
-    .right-sidebar button:hover {
-      background: var(--primary);
-      color: #ffffff;
-      text-decoration: none;
-    }
-    @media (max-width: 860px) {
-      .dash-layout {
-        grid-template-columns: 1fr;
-      }
-    }
-  </style>
 </head>
 <body>
   <header class="site-header">
@@ -69,20 +25,32 @@
           <option value="hi">हिन्दी (Hindi)</option>
           <option value="kn">ಕನ್ನಡ (Kannada)</option>
         </select>
+        <button id="mobileMenuBtn" class="mobile-menu-btn" type="button">Menu</button>
       </div>
+      <nav id="navLinks" class="nav-links" aria-label="Main Navigation">
+        <a href="/" data-i18n="navHome">Home</a>
+        <a href="/register" data-i18n="navRegister">Register Farm</a>
+        <a href="/login" data-i18n="navLogin">Farmer Login</a>
+        <a href="/dashboard" data-i18n="navDashboard">Live Monitor</a>
+        <a href="/admin" data-i18n="navAdmin">Admin Portal</a>
+      </nav>
     </div>
   </header>
 
   <main class="container">
-    <div class="dash-layout">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
       <div>
-        <div style="margin-bottom: 14px;">
-          <h1 style="margin: 0;" id="farmTitle">Farm Live Monitor</h1>
-          <p class="help-text" id="farmerSub">Loading your farm status...</p>
-        </div>
+        <h1 style="margin: 0;" id="farmTitle">Farm Live Monitor</h1>
+        <p class="help-text" id="farmerSub">Loading your farm status...</p>
+      </div>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
+      </div>
+    </div>
 
-        <div id="statusBanner" class="alert hidden"></div>
-        <div id="liveAlertBanner" class="alert alert-danger hidden"></div>
+    <div id="statusBanner" class="alert hidden"></div>
+    <div id="liveAlertBanner" class="alert alert-danger hidden"></div>
 
     <!-- SATELLITE MAP + INSIGHTS -->
     <div class="grid-2">
@@ -185,22 +153,6 @@
         </div>
       </form>
     </section>
-      </div>
-
-      <!-- RIGHT-SIDE VERTICAL NAVIGATION TABS -->
-      <aside class="right-sidebar" aria-label="Dashboard Tabs">
-        <strong style="color: var(--primary); font-size: 0.95rem;">Dashboard Menu</strong>
-        <a href="#dashMap">1. Live Satellite Map</a>
-        <a href="#alertZonesList">2. Activity Insights</a>
-        <a href="#sensorSection">3. Live Camera &amp; Key</a>
-        <a href="#recordsBody">4. Entry History</a>
-        <a href="#editFarmSection">5. Edit Farm Details</a>
-        <a href="/camera" target="_blank">6. Mobile Webcam Login</a>
-        <button type="button" id="soundToggleBtn" onclick="toggleSound()">Buzzer Sound: ON</button>
-        <a href="/">Home</a>
-        <button type="button" onclick="logoutFarmer()" style="background: #fee2e2; color: #991b1b;">Logout</button>
-      </aside>
-    </div>
   </main>
 
   <footer class="site-footer">
@@ -311,12 +263,12 @@
       if (!pollTimer) {
         // Use a Web Worker timer so browsers do NOT throttle polling when minimized on laptop
         try {
-          const workerBlob = new Blob([`setInterval(() => postMessage('tick'), 2500);`], { type: 'application/javascript' });
+          const workerBlob = new Blob([`setInterval(() => postMessage('tick'), 1500);`], { type: 'application/javascript' });
           const worker = new Worker(URL.createObjectURL(workerBlob));
           worker.onmessage = () => checkLatestIntrusion();
           pollTimer = worker;
         } catch {
-          pollTimer = setInterval(checkLatestIntrusion, 2500);
+          pollTimer = setInterval(checkLatestIntrusion, 1500);
         }
       }
 
@@ -383,11 +335,16 @@
       }
       btn.disabled = false;
       btn.textContent = '24/7 Auto Motion Watch: ON';
-      status.textContent = 'Watching live camera (instant detection) for Human or Animal...';
+      status.textContent = 'Watching live camera (instant detection) for motion...';
 
-      let busy = false;
+      const motionCanvas = document.createElement('canvas');
+      motionCanvas.width = 96;
+      motionCanvas.height = 72;
+      const mCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+
       const detectCanvas = document.createElement('canvas');
       const detectCtx = detectCanvas.getContext('2d');
+      let busy = false;
 
       motionTimer = setInterval(async () => {
         if (busy) return;
@@ -395,43 +352,72 @@
         if (!camStream || !video.videoWidth || !video.videoHeight) return;
         busy = true;
         try {
-          if (Date.now() - lastAutoTriggerAt > 5000) {
-            const scale = Math.min(1, 320 / video.videoWidth);
-            detectCanvas.width = Math.round(video.videoWidth * scale);
-            detectCanvas.height = Math.round(video.videoHeight * scale);
-            detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+          mCtx.drawImage(video, 0, 0, 96, 72);
+          const frame = mCtx.getImageData(0, 0, 96, 72).data;
 
-            const predictions = await cocoModel.detect(detectCanvas);
-            const sorted = predictions.sort((a, b) => b.score - a.score);
-            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
-            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
-
-            if (person || animal) {
-              lastAutoTriggerAt = Date.now();
-              const isHuman = Boolean(person);
-              const chosen = isHuman ? person : animal;
-              const label = isHuman
-                ? 'Human'
-                : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
-              const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
-
-              aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
-              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}%). Alert sent to farmer devices!`;
-
-              const snap = captureSnapshot();
-              const formData = new FormData();
-              formData.append('entityType', isHuman ? 'human' : 'animal');
-              formData.append('label', label);
-              formData.append('weightKg', String(weightKg));
-              formData.append('zoneLabel', document.getElementById('zoneLabel').value.trim() || 'Live Camera Zone');
-              if (snap) formData.append('snapshotDataUrl', snap);
-              await fetch('/api/intrusions', { method: 'POST', body: formData });
+          let changed = 0;
+          if (prevFrameData) {
+            for (let i = 0; i < frame.length; i += 12) {
+              const d = Math.abs(frame[i] - prevFrameData[i]) +
+                Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
+                Math.abs(frame[i + 2] - prevFrameData[i + 2]);
+              if (d > 55) changed++;
             }
+          }
+          prevFrameData = new Uint8ClampedArray(frame);
+
+          if (changed > 45 && Date.now() - lastAutoTriggerAt > 2500) {
+            lastAutoTriggerAt = Date.now();
+            let isHuman = false;
+            let label = 'Moving Intruder';
+            let weightKg = 70;
+
+            if (cocoModel) {
+              try {
+                const scale = Math.min(1, 280 / video.videoWidth);
+                detectCanvas.width = Math.round(video.videoWidth * scale);
+                detectCanvas.height = Math.round(video.videoHeight * scale);
+                detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+
+                const predictions = await cocoModel.detect(detectCanvas);
+                const sorted = predictions.sort((a, b) => b.score - a.score);
+                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.32);
+                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
+                if (person) {
+                  isHuman = true;
+                  label = 'Human';
+                  weightKg = 68;
+                } else if (animal) {
+                  isHuman = false;
+                  label = animal.class.charAt(0).toUpperCase() + animal.class.slice(1);
+                  weightKg = ESTIMATED_WEIGHTS[animal.class] || 90;
+                }
+              } catch {
+                // Fallback to instant motion alert
+              }
+            }
+
+            if (soundOn) {
+              if (isHuman) window.BioShieldBuzzer.playHumanBuzzer();
+              else window.BioShieldBuzzer.playAnimalBuzzer();
+            }
+
+            aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
+            aiBox.textContent = `Detected ${label}! Buzzer triggered immediately.`;
+
+            const snap = captureSnapshot();
+            const formData = new FormData();
+            formData.append('entityType', isHuman ? 'human' : 'animal');
+            formData.append('label', label);
+            formData.append('weightKg', String(weightKg));
+            formData.append('zoneLabel', document.getElementById('zoneLabel').value.trim() || 'Live Camera Zone');
+            if (snap) formData.append('snapshotDataUrl', snap);
+            await fetch('/api/intrusions', { method: 'POST', body: formData });
           }
         } finally {
           busy = false;
         }
-      }, 500);
+      }, 200);
     }
 
     function toggleSound() {
@@ -498,7 +484,7 @@
         document.getElementById('editFarmSection').classList.remove('hidden');
         document.getElementById('editFarmName').value = currentFarmer.farmName;
         document.getElementById('editCropType').value = currentFarmer.cropType;
-        document.getElementById('sensorKeyBox').innerHTML = `<strong>24/7 Field Sensor / Camera API Key:</strong> <code>${currentFarmer.sensorKey || 'Generating...'}</code><br>Open <a href="/camera?key=${encodeURIComponent(currentFarmer.sensorKey || '')}" target="_blank"><strong>Field Camera Link (/camera)</strong></a> on another person's mobile to record &amp; send alerts directly to your buzzer.`;
+        document.getElementById('sensorKeyBox').innerHTML = `<strong>24/7 Field Sensor / Camera API Key:</strong> <code>${currentFarmer.sensorKey || 'Generating...'}</code><br>External cameras or GPS sensors can POST to <code>/api/sensor/detect</code> with header <code>x-sensor-key</code>. Only coordinates inside your marked boundary trigger buzzers &amp; alerts.`;
         connectSse();
       }
 

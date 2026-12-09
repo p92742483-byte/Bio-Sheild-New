@@ -67,6 +67,7 @@
       <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
         <button type="button" class="btn btn-secondary btn-sm" onclick="startFieldCam()">Restart Camera</button>
         <button type="button" id="autoBtn" class="btn btn-primary btn-sm" onclick="toggleAutoWatch()">24/7 Motion Watch: ON</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="switchCamAccount()">Switch Account</button>
       </div>
 
       <video id="fieldVideo" autoplay playsinline muted style="width: 100%; max-height: 340px; background: #111827; border-radius: 6px;"></video>
@@ -78,7 +79,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <script src="/js/i18n.js"></script>
   <script>
-    let activeSensorKey = new URLSearchParams(window.location.search).get('key') || '';
+    let activeSensorKey =
+      new URLSearchParams(window.location.search).get('key') ||
+      localStorage.getItem('bs_cam_sensor_key') ||
+      '';
     let stream = null;
     let watchTimer = null;
     let prevFrame = null;
@@ -136,10 +140,21 @@
         return;
       }
       activeSensorKey = data.farmer.sensorKey;
+      localStorage.setItem('bs_cam_sensor_key', activeSensorKey);
       enterWebcamMode();
     });
 
+    function switchCamAccount() {
+      localStorage.removeItem('bs_cam_sensor_key');
+      activeSensorKey = '';
+      if (watchTimer) clearInterval(watchTimer);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      document.getElementById('camWatchCard').classList.add('hidden');
+      document.getElementById('camLoginCard').classList.remove('hidden');
+    }
+
     async function enterWebcamMode() {
+      if (activeSensorKey) localStorage.setItem('bs_cam_sensor_key', activeSensorKey);
       document.getElementById('camLoginCard').classList.add('hidden');
       document.getElementById('camWatchCard').classList.remove('hidden');
       await startFieldCam();
@@ -147,18 +162,31 @@
     }
 
     async function startFieldCam() {
+      // Do not ask for camera permission again if stream is already active
+      if (stream && stream.active) {
+        document.getElementById('fieldVideo').srcObject = stream;
+        showStatus('Camera active! Instant motion detection is running.', 'ok');
+        return;
+      }
       try {
-        if (stream) {
-          stream.getTracks().forEach((t) => t.stop());
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
         }
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-          audio: false
-        });
         document.getElementById('fieldVideo').srcObject = stream;
         showStatus('Camera active! Instant motion detection is running.', 'ok');
       } catch (err) {
-        showStatus('Please allow Camera permission in your browser (' + err.message + ').', 'err');
+        const msg = err && err.name === 'NotReadableError'
+          ? 'Camera is busy in another tab or app (close the camera on /dashboard or other apps) and click Restart Camera.'
+          : 'Please allow Camera permission in your browser (' + err.message + ').';
+        showStatus(msg, 'err');
       }
     }
 
@@ -220,7 +248,7 @@
           }
           prevFrame = new Uint8ClampedArray(frame);
 
-          if (changed > 45 && Date.now() - lastSent > 4000) {
+          if (changed > 45 && Date.now() - lastSent > 2500) {
             lastSent = Date.now();
             let entityType = 'animal';
             let label = 'Moving Intruder';
