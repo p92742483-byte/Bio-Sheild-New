@@ -182,15 +182,23 @@
       showStatus('24/7 Auto Motion Watch active! Instant Human & Animal detection running...', false);
 
       let busy = false;
+      const detectCanvas = document.createElement('canvas');
+      const detectCtx = detectCanvas.getContext('2d');
 
       watchTimer = setInterval(async () => {
         if (busy) return;
         const video = document.getElementById('fieldVideo');
-        if (!stream || !video.videoWidth) return;
+        if (!stream || !video.videoWidth || !video.videoHeight) return;
         busy = true;
         try {
           if (Date.now() - lastSent > 5000) {
-            const predictions = await cocoModel.detect(video);
+            // Draw to 2D canvas for 100% reliable mobile WebGL inference
+            const scale = Math.min(1, 320 / video.videoWidth);
+            detectCanvas.width = Math.round(video.videoWidth * scale);
+            detectCanvas.height = Math.round(video.videoHeight * scale);
+            detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+
+            const predictions = await cocoModel.detect(detectCanvas);
             const sorted = predictions.sort((a, b) => b.score - a.score);
             const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
             const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);

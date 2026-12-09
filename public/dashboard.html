@@ -369,15 +369,22 @@
       status.textContent = 'Watching live camera (instant detection) for Human or Animal...';
 
       let busy = false;
+      const detectCanvas = document.createElement('canvas');
+      const detectCtx = detectCanvas.getContext('2d');
 
       motionTimer = setInterval(async () => {
         if (busy) return;
         const video = document.getElementById('liveCam');
-        if (!camStream || !video.videoWidth) return;
+        if (!camStream || !video.videoWidth || !video.videoHeight) return;
         busy = true;
         try {
           if (Date.now() - lastAutoTriggerAt > 5000) {
-            const predictions = await cocoModel.detect(video);
+            const scale = Math.min(1, 320 / video.videoWidth);
+            detectCanvas.width = Math.round(video.videoWidth * scale);
+            detectCanvas.height = Math.round(video.videoHeight * scale);
+            detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+
+            const predictions = await cocoModel.detect(detectCanvas);
             const sorted = predictions.sort((a, b) => b.score - a.score);
             const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
             const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
@@ -391,13 +398,8 @@
                 : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
               const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
 
-              if (soundOn) {
-                if (isHuman) window.BioShieldBuzzer.playHumanBuzzer();
-                else window.BioShieldBuzzer.playAnimalBuzzer();
-              }
-
               aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
-              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}%). Buzzer triggered!`;
+              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}%). Alert sent to farmer devices!`;
 
               const snap = captureSnapshot();
               const formData = new FormData();
