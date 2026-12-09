@@ -31,7 +31,7 @@ const {
 } = require('./lib/security');
 const { checkSatelliteCoverage, getCentroid } = require('./lib/forestCheck');
 const { isPointInPolygon } = require('./lib/geofence');
-const { dispatchNotifications } = require('./lib/notifier');
+const { dispatchNotifications, sendEmailAlert } = require('./lib/notifier');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -173,6 +173,24 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     storage: process.env.DATABASE_URL ? 'postgres' : 'local-json'
   });
+});
+
+// Test email delivery directly from dashboard
+app.post('/api/test-email', requireFarmer, async (req, res) => {
+  const result = await sendEmailAlert(
+    req.farmer,
+    {
+      entityType: 'animal',
+      label: 'Test Alert',
+      weightKg: 50,
+      zoneLabel: 'Test Check',
+      lat: 0,
+      lng: 0,
+      createdAt: new Date().toISOString()
+    },
+    null
+  );
+  res.json(result);
 });
 
 // Check satellite coverage for a polygon
