@@ -433,10 +433,30 @@
 
     async function startCamera() {
       try {
-        camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          alert('Camera API is unavailable here. Open this page in Google Chrome or Edge (on localhost or HTTPS).');
+          return;
+        }
+        if (camStream && camStream.active) {
+          document.getElementById('liveCam').srcObject = camStream;
+          return;
+        }
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+          });
+        } catch {
+          camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         document.getElementById('liveCam').srcObject = camStream;
-      } catch {
-        alert('Could not access camera. You can still upload a photo/video or trigger a sensor alert.');
+      } catch (err) {
+        const reason = err && err.name === 'NotAllowedError'
+          ? 'Camera permission is blocked in this browser/webview. Open http://localhost:3000/dashboard in Google Chrome or Edge and click Allow.'
+          : err && err.name === 'NotReadableError'
+          ? 'Camera is currently in use by another tab or app. Close the other camera tab/app and try again.'
+          : `Could not access camera (${err ? err.name + ': ' + err.message : 'unknown error'}). Open in Chrome/Edge.`;
+        alert(reason);
       }
     }
 
