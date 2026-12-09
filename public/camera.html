@@ -140,6 +140,15 @@
       }
     }
 
+    // Preload fast AI model immediately when page opens
+    window.addEventListener('load', () => {
+      if (typeof cocoSsd !== 'undefined' && !cocoModel) {
+        cocoSsd.load({ base: 'lite_mobilenet_v2' }).then((m) => {
+          cocoModel = m;
+        }).catch(() => {});
+      }
+    });
+
     async function toggleAutoWatch() {
       const btn = document.getElementById('autoBtn');
       if (watchTimer) {
@@ -155,9 +164,9 @@
       }
       if (!cocoModel) {
         btn.disabled = true;
-        btn.textContent = 'Loading AI...';
+        btn.textContent = 'Starting AI...';
         try {
-          cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' });
+          cocoModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
         } catch {
           btn.disabled = false;
           btn.textContent = '2. 24/7 Auto Motion Watch: OFF';
@@ -168,35 +177,38 @@
       }
 
       btn.textContent = '2. 24/7 Auto Motion Watch: ON';
-      showStatus('24/7 Auto Motion Watch active! Judging Human vs Animal automatically.', false);
+      showStatus('24/7 Auto Motion Watch active (<1s detection)!', false);
 
       const off = document.createElement('canvas');
-      off.width = 160;
-      off.height = 120;
+      off.width = 128;
+      off.height = 96;
       const ctx = off.getContext('2d');
+      let busy = false;
 
       watchTimer = setInterval(async () => {
+        if (busy) return;
         const video = document.getElementById('fieldVideo');
         if (!stream || !video.videoWidth) return;
-        ctx.drawImage(video, 0, 0, 160, 120);
-        const frame = ctx.getImageData(0, 0, 160, 120).data;
-
-        if (prevFrame) {
+        busy = true;
+        try {
+          ctx.drawImage(video, 0, 0, 128, 96);
+          const frame = ctx.getImageData(0, 0, 128, 96).data;
           let changed = 0;
-          for (let i = 0; i < frame.length; i += 16) {
-            const d = Math.abs(frame[i] - prevFrame[i]) +
-              Math.abs(frame[i + 1] - prevFrame[i + 1]) +
-              Math.abs(frame[i + 2] - prevFrame[i + 2]);
-            if (d > 90) changed++;
+          if (prevFrame) {
+            for (let i = 0; i < frame.length; i += 16) {
+              const d = Math.abs(frame[i] - prevFrame[i]) +
+                Math.abs(frame[i + 1] - prevFrame[i + 1]) +
+                Math.abs(frame[i + 2] - prevFrame[i + 2]);
+              if (d > 70) changed++;
+            }
           }
-          if (changed > 200 && Date.now() - lastSent > 12000) {
-            const p1 = await cocoModel.detect(video);
-            await new Promise((r) => setTimeout(r, 250));
-            const p2 = await cocoModel.detect(video);
-            const predictions = [...p1, ...p2].sort((a, b) => b.score - a.score);
+          prevFrame = new Uint8ClampedArray(frame);
 
-            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.42);
-            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.62);
+          if ((changed > 90 || !lastSent) && Date.now() - lastSent > 8000) {
+            const predictions = await cocoModel.detect(video);
+            const sorted = predictions.sort((a, b) => b.score - a.score);
+            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.40);
+            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.60);
 
             if (person || animal) {
               lastSent = Date.now();
@@ -216,9 +228,10 @@
               }, 'image/jpeg', 0.85);
             }
           }
+        } finally {
+          busy = false;
         }
-        prevFrame = new Uint8ClampedArray(frame);
-      }, 1500);
+      }, 600);
     }
   </script>
 </body>

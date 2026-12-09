@@ -93,13 +93,13 @@ const uploadMedia = multer({
 });
 
 // Auth middlewares
-function requireFarmer(req, res, next) {
+async function requireFarmer(req, res, next) {
   const token = req.cookies.bs_farmer;
   const session = verifySessionToken(token);
   if (!session || session.role !== 'farmer') {
     return res.status(401).json({ error: 'Authentication required. Please log in.' });
   }
-  const db = readDb();
+  const db = await readDb();
   const farmer = db.farmers.find((f) => f.id === session.farmerId);
   if (!farmer) {
     return res.status(401).json({ error: 'Account not found.' });
@@ -152,6 +152,14 @@ function pushSseEvent(farmerId, eventName, payload) {
   }
 }
 
+// Health check endpoint
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    storage: process.env.DATABASE_URL ? 'postgres' : 'local-json'
+  });
+});
+
 // Check satellite coverage for a polygon
 app.post('/api/coverage-check', (req, res) => {
   const { coordinates } = req.body || {};
@@ -203,7 +211,7 @@ app.post('/api/register', uploadPaper.single('landPaper'), async (req, res) => {
       return res.status(400).json({ error: 'Invalid map boundary format.' });
     }
 
-    const db = readDb();
+    const db = await readDb();
     const exists = db.farmers.find(
       (f) => f.email === cleanEmail || f.mobile === cleanMobile
     );
@@ -261,7 +269,7 @@ app.post('/api/register', uploadPaper.single('landPaper'), async (req, res) => {
 });
 
 // Farmer Login (Requires Email + Registered Mobile + Password for strict security)
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const { email, mobile, password } = req.body || {};
   if (!email || !mobile || !password) {
     return res.status(400).json({ error: 'Email, registered mobile number, and password are all required.' });
@@ -269,7 +277,7 @@ app.post('/api/login', (req, res) => {
   const cleanEmail = String(email).trim().toLowerCase();
   const cleanMobile = String(mobile).replace(/\s+/g, '').trim();
 
-  const db = readDb();
+  const db = await readDb();
   const farmer = db.farmers.find(
     (f) => f.email === cleanEmail && f.mobile === cleanMobile
   );
@@ -297,13 +305,13 @@ app.post('/api/logout', (_req, res) => {
 });
 
 // Current authenticated farmer profile + intrusions + insights
-app.get('/api/farmer/me', requireFarmer, (req, res) => {
-  const db = readDb();
+app.get('/api/farmer/me', requireFarmer, async (req, res) => {
+  const db = await readDb();
   if (!req.farmer.sensorKey) {
     const idx = db.farmers.findIndex((f) => f.id === req.farmer.id);
     if (idx !== -1) {
       db.farmers[idx].sensorKey = `bsk_${crypto.randomBytes(12).toString('hex')}`;
-      writeDb(db);
+      await writeDb(db);
       req.farmer.sensorKey = db.farmers[idx].sensorKey;
     }
   }
@@ -347,7 +355,7 @@ app.get('/api/events', requireFarmer, (req, res) => {
 // Only the owner (authenticated farmer) or admin can edit.
 app.put('/api/farmer/farm', requireFarmer, async (req, res) => {
   const { farmName, cropType, polygon } = req.body || {};
-  const db = readDb();
+  const db = await readDb();
   const idx = db.farmers.findIndex((f) => f.id === req.farmer.id);
   if (idx === -1) return res.status(404).json({ error: 'Farmer not found.' });
 
@@ -372,7 +380,7 @@ app.put('/api/farmer/farm', requireFarmer, async (req, res) => {
 });
 
 // Securely serve farmer's own land paper (only owner or admin)
-app.get('/api/papers/:farmerId', (req, res) => {
+app.get('/api/papers/:farmerId', async (req, res) => {
   const farmerSession = verifySessionToken(req.cookies.bs_farmer);
   const adminSession = verifySessionToken(req.cookies.bs_admin);
   const isOwner = farmerSession && farmerSession.role === 'farmer' && farmerSession.farmerId === req.params.farmerId;
@@ -382,7 +390,7 @@ app.get('/api/papers/:farmerId', (req, res) => {
     return res.status(403).json({ error: 'Access denied. Private land document.' });
   }
 
-  const db = readDb();
+  const db = await readDb();
   const farmer = db.farmers.find((f) => f.id === req.params.farmerId);
   if (!farmer || !farmer.landPaperPath) {
     return res.status(404).json({ error: 'Document not found.' });
@@ -402,7 +410,7 @@ app.get('/api/papers/:farmerId', (req, res) => {
 });
 
 // Securely serve intrusion media (only owner or admin)
-app.get('/api/media/:farmerId/:filename', (req, res) => {
+app.get('/api/media/:farmerId/:filename', async (req, res) => {
   const farmerSession = verifySessionToken(req.cookies.bs_farmer);
   const adminSession = verifySessionToken(req.cookies.bs_admin);
   const isOwner = farmerSession && farmerSession.role === 'farmer' && farmerSession.farmerId === req.params.farmerId;
@@ -417,7 +425,7 @@ app.get('/api/media/:farmerId/:filename', (req, res) => {
   if (fs.existsSync(fullPath)) {
     return res.sendFile(fullPath);
   }
-  const db = readDb();
+  const db = await readDb();
   if (db.files && db.files[filename]) {
     const fileRec = db.files[filename];
     res.setHeader('Content-Type', fileRec.mimeType || 'image/jpeg');
@@ -454,7 +462,7 @@ async function recordAndAlert(farmer, { entityType, label, weightKg, lat, lng, z
   const deliveryStatus = await dispatchNotifications(farmer, intrusion, mediaFilePath);
   intrusion.deliveryStatus = deliveryStatus;
 
-  const db = readDb();
+  const db = await readDb();
   if (process.env.DATABASE_URL && mediaFilename && mediaFilePath && fs.existsSync(mediaFilePath)) {
     const ext = path.extname(mediaFilename).toLowerCase();
     const mime = ext === '.png' ? 'image/png' : ext === '.webm' ? 'video/webm' : ext === '.mp4' ? 'video/mp4' : 'image/jpeg';
@@ -523,7 +531,7 @@ app.post('/api/sensor/detect', uploadMedia.single('media'), async (req, res) => 
     return res.status(401).json({ error: 'Missing x-sensor-key header.' });
   }
 
-  const db = readDb();
+  const db = await readDb();
   const farmer = db.farmers.find((f) => f.sensorKey === sensorKey);
   if (!farmer) {
     return res.status(403).json({ error: 'Invalid sensor key.' });
@@ -571,7 +579,7 @@ app.post('/api/sensor/detect', uploadMedia.single('media'), async (req, res) => 
 });
 
 app.post('/api/intrusions/:id/acknowledge', requireFarmer, async (req, res) => {
-  const db = readDb();
+  const db = await readDb();
   const item = db.intrusions.find((i) => i.id === req.params.id && i.farmerId === req.farmer.id);
   if (!item) return res.status(404).json({ error: 'Record not found.' });
   item.acknowledged = true;
@@ -625,8 +633,8 @@ app.post('/api/admin/logout', (_req, res) => {
   res.json({ message: 'Admin logged out.' });
 });
 
-app.get('/api/admin/farmers', requireAdmin, (_req, res) => {
-  const db = readDb();
+app.get('/api/admin/farmers', requireAdmin, async (_req, res) => {
+  const db = await readDb();
   const list = db.farmers
     .map(sanitizeFarmer)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -638,7 +646,7 @@ app.post('/api/admin/farmers/:id/decision', requireAdmin, async (req, res) => {
   if (!['approved', 'rejected'].includes(decision)) {
     return res.status(400).json({ error: 'Decision must be approved or rejected.' });
   }
-  const db = readDb();
+  const db = await readDb();
   const farmer = db.farmers.find((f) => f.id === req.params.id);
   if (!farmer) return res.status(404).json({ error: 'Farmer registration not found.' });
 
@@ -662,7 +670,7 @@ app.post('/api/data-request', async (req, res) => {
 
   const cleanEmail = String(email).trim().toLowerCase();
   const cleanMobile = String(mobile).replace(/\s+/g, '').trim();
-  const db = readDb();
+  const db = await readDb();
 
   const farmer = db.farmers.find((f) => f.email === cleanEmail && f.mobile === cleanMobile);
   if (!farmer) {
@@ -686,6 +694,14 @@ app.post('/api/data-request', async (req, res) => {
     const p = path.join(PAPERS_DIR, fname);
     if (fs.existsSync(p)) fs.unlinkSync(p);
     if (db.files && db.files[fname]) delete db.files[fname];
+  }
+  for (const intr of db.intrusions) {
+    if (intr.farmerId === farmer.id && intr.mediaPath) {
+      const mname = path.basename(intr.mediaPath);
+      const mp = path.join(MEDIA_DIR, mname);
+      if (fs.existsSync(mp)) fs.unlinkSync(mp);
+      if (db.files && db.files[mname]) delete db.files[mname];
+    }
   }
   db.intrusions = db.intrusions.filter((i) => i.farmerId !== farmer.id);
   db.farmers = db.farmers.filter((f) => f.id !== farmer.id);
@@ -724,6 +740,19 @@ for (const [route, file] of Object.entries(PAGE_ROUTES)) {
     res.sendFile(path.join(__dirname, 'public', file));
   });
 }
+
+// Unknown /api/* routes return JSON 404
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+// JSON error handler for Multer / API errors
+app.use((err, req, res, next) => {
+  if (req.path.startsWith('/api')) {
+    return res.status(err.status || 400).json({ error: err.message || 'Request failed.' });
+  }
+  next(err);
+});
 
 // Custom 404 page
 app.use((_req, res) => {

@@ -42,6 +42,7 @@
         <p class="help-text" id="farmerSub">Loading your farm status...</p>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="button" id="unlockAudioBtn" class="btn btn-warning btn-sm" onclick="activateMobileBuzzer()">Tap to Enable Mobile Buzzer</button>
         <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
       </div>
@@ -297,13 +298,21 @@
       if (cocoModel) return cocoModel;
       const box = document.getElementById('aiDetectBox');
       box.className = 'alert alert-info';
-      box.textContent = 'Loading accurate Human / Animal AI vision model...';
-      cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' });
-      box.textContent = 'AI vision model ready. Watching for Human or Animal movement...';
+      box.textContent = 'Loading fast Human / Animal AI model...';
+      cocoModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      box.textContent = 'AI vision model ready (<1s detection).';
       return cocoModel;
     }
 
+    // Preload AI model in background so Auto Motion Watch starts immediately
+    window.addEventListener('load', () => {
+      if (typeof cocoSsd !== 'undefined') {
+        ensureAiModel().catch(() => {});
+      }
+    });
+
     async function toggleMotionWatch() {
+      window.BioShieldBuzzer.unlock();
       const btn = document.getElementById('motionWatchBtn');
       const status = document.getElementById('motionStatus');
       const aiBox = document.getElementById('aiDetectBox');
@@ -323,7 +332,7 @@
       }
 
       btn.disabled = true;
-      btn.textContent = 'Loading AI...';
+      btn.textContent = 'Starting AI...';
       try {
         await ensureAiModel();
       } catch {
@@ -334,40 +343,42 @@
       }
       btn.disabled = false;
       btn.textContent = '24/7 Auto Motion Watch: ON';
-      status.textContent = 'Watching live camera 24/7 for Human or Animal movement...';
+      status.textContent = 'Watching live camera (<1s detection) for Human or Animal...';
 
       const offCanvas = document.createElement('canvas');
-      offCanvas.width = 160;
-      offCanvas.height = 120;
+      offCanvas.width = 128;
+      offCanvas.height = 96;
       const offCtx = offCanvas.getContext('2d');
+      let busy = false;
 
       motionTimer = setInterval(async () => {
+        if (busy) return;
         const video = document.getElementById('liveCam');
         if (!camStream || !video.videoWidth) return;
-        offCtx.drawImage(video, 0, 0, 160, 120);
-        const frame = offCtx.getImageData(0, 0, 160, 120).data;
+        busy = true;
+        try {
+          offCtx.drawImage(video, 0, 0, 128, 96);
+          const frame = offCtx.getImageData(0, 0, 128, 96).data;
 
-        if (prevFrameData) {
           let changedPixels = 0;
-          for (let i = 0; i < frame.length; i += 16) {
-            const diff = Math.abs(frame[i] - prevFrameData[i]) +
-              Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
-              Math.abs(frame[i + 2] - prevFrameData[i + 2]);
-            if (diff > 90) changedPixels++;
+          if (prevFrameData) {
+            for (let i = 0; i < frame.length; i += 16) {
+              const diff = Math.abs(frame[i] - prevFrameData[i]) +
+                Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
+                Math.abs(frame[i + 2] - prevFrameData[i + 2]);
+              if (diff > 70) changedPixels++;
+            }
           }
+          prevFrameData = new Uint8ClampedArray(frame);
 
-          if (changedPixels > 200 && Date.now() - lastAutoTriggerAt > 12000) {
-            const p1 = await cocoModel.detect(video);
-            await new Promise((r) => setTimeout(r, 250));
-            const p2 = await cocoModel.detect(video);
-            const predictions = [...p1, ...p2].sort((a, b) => b.score - a.score);
-
-            const person = predictions.find((p) => p.class === 'person' && p.score >= 0.42);
-            const animal = predictions.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.62);
+          if ((changedPixels > 90 || !lastAutoTriggerAt) && Date.now() - lastAutoTriggerAt > 8000) {
+            const predictions = await cocoModel.detect(video);
+            const sorted = predictions.sort((a, b) => b.score - a.score);
+            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.40);
+            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.60);
 
             if (person || animal) {
               lastAutoTriggerAt = Date.now();
-              // Prioritize Human whenever a person is detected so close-up faces/clothing are never misread as dog
               const isHuman = Boolean(person);
               const chosen = isHuman ? person : animal;
               const label = isHuman
@@ -375,8 +386,13 @@
                 : chosen.class.charAt(0).toUpperCase() + chosen.class.slice(1);
               const weightKg = ESTIMATED_WEIGHTS[chosen.class] || (isHuman ? 68 : 90);
 
+              if (soundOn) {
+                if (isHuman) window.BioShieldBuzzer.playHumanBuzzer();
+                else window.BioShieldBuzzer.playAnimalBuzzer();
+              }
+
               aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
-              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}% confidence). Sending buzzer alert...`;
+              aiBox.textContent = `Detected ${label} (${Math.round(chosen.score * 100)}%). Buzzer triggered!`;
 
               const snap = captureSnapshot();
               const formData = new FormData();
@@ -386,17 +402,26 @@
               formData.append('zoneLabel', document.getElementById('zoneLabel').value.trim() || 'Live Camera Zone');
               if (snap) formData.append('snapshotDataUrl', snap);
               await fetch('/api/intrusions', { method: 'POST', body: formData });
-            } else {
-              aiBox.className = 'alert alert-info';
-              aiBox.textContent = 'Motion seen, waiting for clear Human or Animal match...';
             }
           }
+        } finally {
+          busy = false;
         }
-        prevFrameData = new Uint8ClampedArray(frame);
-      }, 1500);
+      }, 600);
+    }
+
+    function activateMobileBuzzer() {
+      window.BioShieldBuzzer.unlock();
+      soundOn = true;
+      document.getElementById('soundToggleBtn').textContent = 'Buzzer Sound: ON';
+      const btn = document.getElementById('unlockAudioBtn');
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = 'Mobile Buzzer: READY';
+      window.BioShieldBuzzer.playAnimalBuzzer();
     }
 
     function toggleSound() {
+      window.BioShieldBuzzer.unlock();
       soundOn = !soundOn;
       document.getElementById('soundToggleBtn').textContent = soundOn ? 'Buzzer Sound: ON' : 'Buzzer Sound: MUTE';
     }
