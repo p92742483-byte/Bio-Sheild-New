@@ -6,6 +6,21 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Load local .env file if present (does not overwrite existing environment variables)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const k = trimmed.slice(0, eq).trim();
+      const v = trimmed.slice(eq + 1).trim();
+      if (!process.env[k]) process.env[k] = v;
+    }
+  }
+}
+
 const { initStore, readDb, writeDb } = require('./lib/store');
 const {
   hashPassword,

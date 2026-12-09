@@ -599,7 +599,7 @@
           </td>
           <td class="help-text">
             ${item.notificationSentTo}
-            ${item.deliveryStatus ? `<br>Email: <strong>${item.deliveryStatus.email.status}</strong> | Mobile: <strong>${item.deliveryStatus.mobile.status}</strong>` : ''}
+            ${item.deliveryStatus ? `<br>Email: <strong>${item.deliveryStatus.email.status}</strong>${item.deliveryStatus.email.status !== 'sent' ? ` (${item.deliveryStatus.email.detail})` : ''} | Mobile: <strong>${item.deliveryStatus.mobile.status}</strong>` : ''}
           </td>
           <td>
             ${item.acknowledged
