@@ -179,12 +179,8 @@
       }
 
       btn.textContent = '2. 24/7 Auto Motion Watch: ON';
-      showStatus('24/7 Auto Motion Watch active (<1s detection)!', false);
+      showStatus('24/7 Auto Motion Watch active! Instant Human & Animal detection running...', false);
 
-      const off = document.createElement('canvas');
-      off.width = 128;
-      off.height = 96;
-      const ctx = off.getContext('2d');
       let busy = false;
 
       watchTimer = setInterval(async () => {
@@ -193,24 +189,11 @@
         if (!stream || !video.videoWidth) return;
         busy = true;
         try {
-          ctx.drawImage(video, 0, 0, 128, 96);
-          const frame = ctx.getImageData(0, 0, 128, 96).data;
-          let changed = 0;
-          if (prevFrame) {
-            for (let i = 0; i < frame.length; i += 16) {
-              const d = Math.abs(frame[i] - prevFrame[i]) +
-                Math.abs(frame[i + 1] - prevFrame[i + 1]) +
-                Math.abs(frame[i + 2] - prevFrame[i + 2]);
-              if (d > 70) changed++;
-            }
-          }
-          prevFrame = new Uint8ClampedArray(frame);
-
-          if ((changed > 90 || !lastSent) && Date.now() - lastSent > 8000) {
+          if (Date.now() - lastSent > 5000) {
             const predictions = await cocoModel.detect(video);
             const sorted = predictions.sort((a, b) => b.score - a.score);
-            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.40);
-            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.60);
+            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
+            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
 
             if (person || animal) {
               lastSent = Date.now();
@@ -233,7 +216,7 @@
         } finally {
           busy = false;
         }
-      }, 600);
+      }, 500);
     }
   </script>
 </body>

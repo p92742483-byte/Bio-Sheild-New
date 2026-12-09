@@ -44,7 +44,7 @@
         <p class="help-text" id="farmerSub">Loading your farm status...</p>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-        <button type="button" id="unlockAudioBtn" class="btn btn-warning btn-sm" onclick="activateMobileBuzzer()">Tap to Enable Mobile Buzzer</button>
+        <button type="button" id="unlockAudioBtn" class="btn btn-warning btn-sm" onclick="activateMobileBuzzer()">Tap to Enable Buzzer &amp; Notifications</button>
         <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
       </div>
@@ -232,19 +232,30 @@
     }
 
     function showBackgroundNotification(item) {
+      const title = item.entityType === 'human'
+        ? `HUMAN ENTRY: ${item.label}`
+        : `ANIMAL ENTRY: ${item.label}`;
+      const body = `${item.zoneLabel} (~${item.weightKg} kg)`;
+      document.title = `ALERT: ${title} | BioShield`;
+      setTimeout(() => {
+        document.title = '24/7 Live Farm Monitor | BioShield Farm Watch';
+      }, 8000);
+
       if ('Notification' in window && Notification.permission === 'granted') {
-        const title = item.entityType === 'human'
-          ? `HUMAN ENTRY: ${item.label}`
-          : `ANIMAL ENTRY: ${item.label}`;
-        const body = `${item.zoneLabel} (~${item.weightKg} kg)`;
-        navigator.serviceWorker.ready.then((reg) => {
-          reg.showNotification(title, {
-            body,
-            icon: '/favicon.svg',
-            vibrate: item.entityType === 'human' ? [300, 100, 300, 100, 300] : [600, 200, 600],
-            requireInteraction: true
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.ready.then((reg) => {
+            reg.showNotification(title, {
+              body,
+              icon: '/favicon.svg',
+              vibrate: item.entityType === 'human' ? [300, 100, 300, 100, 300] : [600, 200, 600],
+              requireInteraction: true
+            });
+          }).catch(() => {
+            new Notification(title, { body, icon: '/favicon.svg' });
           });
-        }).catch(() => {});
+        } else {
+          new Notification(title, { body, icon: '/favicon.svg' });
+        }
       }
     }
 
@@ -259,27 +270,37 @@
       liveBanner.textContent = `24/7 LIVE BOUNDARY ALERT: ${item.label} (${item.weightKg} kg) entered ${item.zoneLabel}!`;
     }
 
+    async function checkLatestIntrusion() {
+      try {
+        const res = await fetch('/api/farmer/me');
+        if (!res.ok) return;
+        const data = await res.json();
+        const newest = (data.intrusions || [])[0];
+        if (newest && latestKnownIntrusionId && newest.id !== latestKnownIntrusionId) {
+          latestKnownIntrusionId = newest.id;
+          triggerBuzzerForIntrusion(newest);
+          renderMap(data.farmer, data.intrusions, data.insights);
+          renderInsights(data.insights);
+          renderRecords(data.intrusions);
+        } else if (newest && !latestKnownIntrusionId) {
+          latestKnownIntrusionId = newest.id;
+        }
+      } catch {
+        // Ignore transient poll error
+      }
+    }
+
     function connectSse() {
       if (!pollTimer) {
-        pollTimer = setInterval(async () => {
-          try {
-            const res = await fetch('/api/farmer/me');
-            if (!res.ok) return;
-            const data = await res.json();
-            const newest = (data.intrusions || [])[0];
-            if (newest && latestKnownIntrusionId && newest.id !== latestKnownIntrusionId) {
-              latestKnownIntrusionId = newest.id;
-              triggerBuzzerForIntrusion(newest);
-              renderMap(data.farmer, data.intrusions, data.insights);
-              renderInsights(data.insights);
-              renderRecords(data.intrusions);
-            } else if (newest && !latestKnownIntrusionId) {
-              latestKnownIntrusionId = newest.id;
-            }
-          } catch {
-            // Ignore transient poll error
-          }
-        }, 4000);
+        // Use a Web Worker timer so browsers do NOT throttle polling when minimized on laptop
+        try {
+          const workerBlob = new Blob([`setInterval(() => postMessage('tick'), 2500);`], { type: 'application/javascript' });
+          const worker = new Worker(URL.createObjectURL(workerBlob));
+          worker.onmessage = () => checkLatestIntrusion();
+          pollTimer = worker;
+        } catch {
+          pollTimer = setInterval(checkLatestIntrusion, 2500);
+        }
       }
 
       if (eventSource) return;
@@ -345,12 +366,8 @@
       }
       btn.disabled = false;
       btn.textContent = '24/7 Auto Motion Watch: ON';
-      status.textContent = 'Watching live camera (<1s detection) for Human or Animal...';
+      status.textContent = 'Watching live camera (instant detection) for Human or Animal...';
 
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = 128;
-      offCanvas.height = 96;
-      const offCtx = offCanvas.getContext('2d');
       let busy = false;
 
       motionTimer = setInterval(async () => {
@@ -359,25 +376,11 @@
         if (!camStream || !video.videoWidth) return;
         busy = true;
         try {
-          offCtx.drawImage(video, 0, 0, 128, 96);
-          const frame = offCtx.getImageData(0, 0, 128, 96).data;
-
-          let changedPixels = 0;
-          if (prevFrameData) {
-            for (let i = 0; i < frame.length; i += 16) {
-              const diff = Math.abs(frame[i] - prevFrameData[i]) +
-                Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
-                Math.abs(frame[i + 2] - prevFrameData[i + 2]);
-              if (diff > 70) changedPixels++;
-            }
-          }
-          prevFrameData = new Uint8ClampedArray(frame);
-
-          if ((changedPixels > 90 || !lastAutoTriggerAt) && Date.now() - lastAutoTriggerAt > 8000) {
+          if (Date.now() - lastAutoTriggerAt > 5000) {
             const predictions = await cocoModel.detect(video);
             const sorted = predictions.sort((a, b) => b.score - a.score);
-            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.40);
-            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.60);
+            const person = sorted.find((p) => p.class === 'person' && p.score >= 0.35);
+            const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
 
             if (person || animal) {
               lastAutoTriggerAt = Date.now();
@@ -409,16 +412,23 @@
         } finally {
           busy = false;
         }
-      }, 600);
+      }, 500);
     }
 
-    function activateMobileBuzzer() {
+    async function activateMobileBuzzer() {
       window.BioShieldBuzzer.unlock();
       soundOn = true;
       document.getElementById('soundToggleBtn').textContent = 'Buzzer Sound: ON';
+      if ('Notification' in window && Notification.permission !== 'granted') {
+        try {
+          await Notification.requestPermission();
+        } catch {
+          // Ignore permission prompt error
+        }
+      }
       const btn = document.getElementById('unlockAudioBtn');
       btn.className = 'btn btn-primary btn-sm';
-      btn.textContent = 'Mobile Buzzer: READY';
+      btn.textContent = 'Buzzer & Notifications: READY';
       window.BioShieldBuzzer.playAnimalBuzzer();
     }
 
