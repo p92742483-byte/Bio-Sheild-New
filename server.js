@@ -3,6 +3,7 @@ const cookieParser = require('cookie-parser');
 const multer = require('multer');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const { initStore, readDb, writeDb } = require('./lib/store');
@@ -20,7 +21,9 @@ const { dispatchNotifications } = require('./lib/notifier');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOADS_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'bioshield-uploads')
+  : path.join(__dirname, 'uploads');
 const PAPERS_DIR = path.join(UPLOADS_DIR, 'papers');
 const MEDIA_DIR = path.join(UPLOADS_DIR, 'media');
 
@@ -31,6 +34,16 @@ for (const dir of [UPLOADS_DIR, PAPERS_DIR, MEDIA_DIR]) {
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+
+// Ensure storage is initialized on every serverless cold start
+app.use(async (_req, _res, next) => {
+  try {
+    await initStore();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Static public assets
 app.use(express.static(path.join(__dirname, 'public')));
@@ -147,7 +160,7 @@ app.post('/api/coverage-check', (req, res) => {
 });
 
 // Farmer Registration (Step-by-step wizard submits all validated steps)
-app.post('/api/register', uploadPaper.single('landPaper'), (req, res) => {
+app.post('/api/register', uploadPaper.single('landPaper'), async (req, res) => {
   try {
     const {
       name,
@@ -229,7 +242,7 @@ app.post('/api/register', uploadPaper.single('landPaper'), (req, res) => {
     };
 
     db.farmers.push(farmer);
-    writeDb(db);
+    await writeDb(db);
 
     const token = createSessionToken({ role: 'farmer', farmerId: farmer.id });
     res.cookie('bs_farmer', token, {
@@ -332,7 +345,7 @@ app.get('/api/events', requireFarmer, (req, res) => {
 
 // Farmer can edit their own approved farm name / crop or request boundary update
 // Only the owner (authenticated farmer) or admin can edit.
-app.put('/api/farmer/farm', requireFarmer, (req, res) => {
+app.put('/api/farmer/farm', requireFarmer, async (req, res) => {
   const { farmName, cropType, polygon } = req.body || {};
   const db = readDb();
   const idx = db.farmers.findIndex((f) => f.id === req.farmer.id);
@@ -351,7 +364,7 @@ app.put('/api/farmer/farm', requireFarmer, (req, res) => {
     db.farmers[idx].coverageWarning = checkSatelliteCoverage(polygon);
   }
 
-  writeDb(db);
+  await writeDb(db);
   res.json({
     message: 'Farm details updated successfully.',
     farmer: sanitizeFarmer(db.farmers[idx])
@@ -451,7 +464,7 @@ async function recordAndAlert(farmer, { entityType, label, weightKg, lat, lng, z
     };
   }
   db.intrusions.push(intrusion);
-  writeDb(db);
+  await writeDb(db);
 
   // Push live buzzer event to any open farmer dashboard/phone browser
   pushSseEvent(farmer.id, 'intrusion', intrusion);
@@ -557,12 +570,12 @@ app.post('/api/sensor/detect', uploadMedia.single('media'), async (req, res) => 
   });
 });
 
-app.post('/api/intrusions/:id/acknowledge', requireFarmer, (req, res) => {
+app.post('/api/intrusions/:id/acknowledge', requireFarmer, async (req, res) => {
   const db = readDb();
   const item = db.intrusions.find((i) => i.id === req.params.id && i.farmerId === req.farmer.id);
   if (!item) return res.status(404).json({ error: 'Record not found.' });
   item.acknowledged = true;
-  writeDb(db);
+  await writeDb(db);
   res.json({ message: 'Alert acknowledged.', intrusion: item });
 });
 
@@ -620,7 +633,7 @@ app.get('/api/admin/farmers', requireAdmin, (_req, res) => {
   res.json({ farmers: list });
 });
 
-app.post('/api/admin/farmers/:id/decision', requireAdmin, (req, res) => {
+app.post('/api/admin/farmers/:id/decision', requireAdmin, async (req, res) => {
   const { decision, adminNote } = req.body || {};
   if (!['approved', 'rejected'].includes(decision)) {
     return res.status(400).json({ error: 'Decision must be approved or rejected.' });
@@ -632,7 +645,7 @@ app.post('/api/admin/farmers/:id/decision', requireAdmin, (req, res) => {
   farmer.status = decision;
   farmer.adminNote = String(adminNote || '').trim();
   farmer.approvedAt = decision === 'approved' ? new Date().toISOString() : null;
-  writeDb(db);
+  await writeDb(db);
 
   res.json({
     message: `Farmer registration ${decision}.`,
@@ -641,7 +654,7 @@ app.post('/api/admin/farmers/:id/decision', requireAdmin, (req, res) => {
 });
 
 // Data Deletion / Export Request (Privacy compliance)
-app.post('/api/data-request', (req, res) => {
+app.post('/api/data-request', async (req, res) => {
   const { email, mobile, requestType, reason } = req.body || {};
   if (!email || !mobile || !['export', 'delete'].includes(requestType)) {
     return res.status(400).json({ error: 'Valid email, mobile number, and request type are required.' });
@@ -684,7 +697,7 @@ app.post('/api/data-request', (req, res) => {
     status: 'completed',
     createdAt: new Date().toISOString()
   });
-  writeDb(db);
+  await writeDb(db);
   res.clearCookie('bs_farmer');
 
   res.json({
@@ -717,13 +730,17 @@ app.use((_req, res) => {
   res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
 });
 
-initStore()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`BioShield Farm Watch running at http://localhost:${PORT}`);
+if (require.main === module) {
+  initStore()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`BioShield Farm Watch running at http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to initialize storage:', err);
+      process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.error('Failed to initialize storage:', err);
-    process.exit(1);
-  });
+}
+
+module.exports = app;

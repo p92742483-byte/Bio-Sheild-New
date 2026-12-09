@@ -200,6 +200,8 @@
     let prevFrameData = null;
     let lastAutoTriggerAt = 0;
     let cocoModel = null;
+    let latestKnownIntrusionId = null;
+    let pollTimer = null;
 
     const ANIMAL_CLASSES = new Set([
       'bird', 'cat', 'dog', 'horse', 'sheep', 'cow',
@@ -243,20 +245,47 @@
       }
     }
 
+    function triggerBuzzerForIntrusion(item) {
+      if (soundOn) {
+        if (item.entityType === 'human') window.BioShieldBuzzer.playHumanBuzzer();
+        else window.BioShieldBuzzer.playAnimalBuzzer();
+      }
+      showBackgroundNotification(item);
+      const liveBanner = document.getElementById('liveAlertBanner');
+      liveBanner.className = 'alert alert-danger';
+      liveBanner.textContent = `24/7 LIVE BOUNDARY ALERT: ${item.label} (${item.weightKg} kg) entered ${item.zoneLabel}!`;
+    }
+
     function connectSse() {
+      if (!pollTimer) {
+        pollTimer = setInterval(async () => {
+          try {
+            const res = await fetch('/api/farmer/me');
+            if (!res.ok) return;
+            const data = await res.json();
+            const newest = (data.intrusions || [])[0];
+            if (newest && latestKnownIntrusionId && newest.id !== latestKnownIntrusionId) {
+              latestKnownIntrusionId = newest.id;
+              triggerBuzzerForIntrusion(newest);
+              renderMap(data.farmer, data.intrusions, data.insights);
+              renderInsights(data.insights);
+              renderRecords(data.intrusions);
+            } else if (newest && !latestKnownIntrusionId) {
+              latestKnownIntrusionId = newest.id;
+            }
+          } catch {
+            // Ignore transient poll error
+          }
+        }, 4000);
+      }
+
       if (eventSource) return;
       eventSource = new EventSource('/api/events');
       eventSource.addEventListener('intrusion', (ev) => {
         try {
           const item = JSON.parse(ev.data);
-          if (soundOn) {
-            if (item.entityType === 'human') window.BioShieldBuzzer.playHumanBuzzer();
-            else window.BioShieldBuzzer.playAnimalBuzzer();
-          }
-          showBackgroundNotification(item);
-          const liveBanner = document.getElementById('liveAlertBanner');
-          liveBanner.className = 'alert alert-danger';
-          liveBanner.textContent = `24/7 LIVE BOUNDARY ALERT: ${item.label} (${item.weightKg} kg) entered ${item.zoneLabel}!`;
+          latestKnownIntrusionId = item.id;
+          triggerBuzzerForIntrusion(item);
           loadDashboard();
         } catch {
           // Ignore malformed event
@@ -437,6 +466,9 @@
       renderMap(currentFarmer, data.intrusions, data.insights);
       renderInsights(data.insights);
       renderRecords(data.intrusions);
+      if (data.intrusions && data.intrusions.length > 0 && !latestKnownIntrusionId) {
+        latestKnownIntrusionId = data.intrusions[0].id;
+      }
     }
 
     function renderMap(farmer, intrusions, insights) {
