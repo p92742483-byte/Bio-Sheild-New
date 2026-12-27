@@ -114,7 +114,10 @@
 
     <!-- INTRUSION RECORDS -->
     <section class="card">
-      <h2>Recorded Entry History (24/7 Log)</h2>
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+        <h2 style="margin: 0;">Recorded Entry History (24/7 Log)</h2>
+        <button type="button" class="btn btn-danger btn-sm" onclick="clearAllRecords()">Clear All Photos &amp; Logs</button>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -367,7 +370,7 @@
           }
           prevFrameData = new Uint8ClampedArray(frame);
 
-          if (changed > 45 && Date.now() - lastAutoTriggerAt > 2500) {
+          if (changed > 30 && Date.now() - lastAutoTriggerAt > 2000) {
             lastAutoTriggerAt = Date.now();
             let isHuman = false;
             let label = 'Moving Intruder';
@@ -375,15 +378,19 @@
 
             if (cocoModel) {
               try {
-                const scale = Math.min(1, 280 / video.videoWidth);
+                const scale = Math.min(1, 240 / video.videoWidth);
                 detectCanvas.width = Math.round(video.videoWidth * scale);
                 detectCanvas.height = Math.round(video.videoHeight * scale);
                 detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
 
-                const predictions = await cocoModel.detect(detectCanvas);
-                const sorted = predictions.sort((a, b) => b.score - a.score);
-                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.32);
-                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
+                // Race AI against 350ms timeout so detection + buzzer ALWAYS fires under 1 second
+                const predictions = await Promise.race([
+                  cocoModel.detect(detectCanvas),
+                  new Promise((resolve) => setTimeout(() => resolve([]), 350))
+                ]);
+                const sorted = (predictions || []).sort((a, b) => b.score - a.score);
+                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.30);
+                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.50);
                 if (person) {
                   isHuman = true;
                   label = 'Human';
@@ -404,7 +411,7 @@
             }
 
             aiBox.className = isHuman ? 'alert alert-danger' : 'alert alert-warning';
-            aiBox.textContent = `Detected ${label}! Buzzer triggered immediately.`;
+            aiBox.textContent = `Detected ${label}! Buzzer triggered immediately (<1s).`;
 
             const snap = captureSnapshot();
             const formData = new FormData();
@@ -413,12 +420,12 @@
             formData.append('weightKg', String(weightKg));
             formData.append('zoneLabel', document.getElementById('zoneLabel').value.trim() || 'Live Camera Zone');
             if (snap) formData.append('snapshotDataUrl', snap);
-            await fetch('/api/intrusions', { method: 'POST', body: formData });
+            fetch('/api/intrusions', { method: 'POST', body: formData }).catch(() => {});
           }
         } finally {
           busy = false;
         }
-      }, 200);
+      }, 150);
     }
 
     async function testEmailAlert() {
@@ -511,7 +518,7 @@
         document.getElementById('editFarmSection').classList.remove('hidden');
         document.getElementById('editFarmName').value = currentFarmer.farmName;
         document.getElementById('editCropType').value = currentFarmer.cropType;
-        document.getElementById('sensorKeyBox').innerHTML = `<strong>24/7 Field Sensor / Camera API Key:</strong> <code>${currentFarmer.sensorKey || 'Generating...'}</code><br>External cameras or GPS sensors can POST to <code>/api/sensor/detect</code> with header <code>x-sensor-key</code>. Only coordinates inside your marked boundary trigger buzzers &amp; alerts.`;
+        document.getElementById('sensorKeyBox').innerHTML = `<strong>24/7 Field Sensor / Camera API Key:</strong> <code>${currentFarmer.sensorKey || 'Generating...'}</code><br><strong>Free Registered Mobile Push (Works Even When Browser Closed):</strong> Install the free <strong>ntfy</strong> app on your mobile and subscribe to topic <code>bioshield-${currentFarmer.mobile}</code> to get instant mobile alerts &amp; sound.`;
         connectSse();
       }
 
@@ -606,12 +613,15 @@
           </td>
           <td class="help-text">
             ${item.notificationSentTo}
-            ${item.deliveryStatus ? `<br>Email: <strong>${item.deliveryStatus.email.status}</strong>${item.deliveryStatus.email.status !== 'sent' ? ` (${item.deliveryStatus.email.detail})` : ''} | Mobile: <strong>${item.deliveryStatus.mobile.status}</strong>` : ''}
+            ${item.deliveryStatus ? `<br>Push: <strong>${item.deliveryStatus.push ? item.deliveryStatus.push.status : 'n/a'}</strong> | Email: <strong>${item.deliveryStatus.email.status}</strong>${item.deliveryStatus.email.status !== 'sent' ? ` (${item.deliveryStatus.email.detail})` : ''} | SMS/Call: <strong>${item.deliveryStatus.mobile.status}</strong>` : ''}
           </td>
           <td>
-            ${item.acknowledged
-              ? 'Acknowledged'
-              : `<button type="button" class="btn btn-secondary btn-sm" onclick="ackRecord('${item.id}')">Acknowledge</button>`}
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              ${item.acknowledged
+                ? '<span>Acknowledged</span>'
+                : `<button type="button" class="btn btn-secondary btn-sm" onclick="ackRecord('${item.id}')">Acknowledge</button>`}
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteRecord('${item.id}')">Delete</button>
+            </div>
           </td>
         </tr>
       `).join('');
@@ -620,6 +630,18 @@
     async function ackRecord(id) {
       await fetch(`/api/intrusions/${id}/acknowledge`, { method: 'POST' });
       loadDashboard();
+    }
+
+    async function deleteRecord(id) {
+      if (!confirm('Delete this captured motion picture and log?')) return;
+      const res = await fetch(`/api/intrusions/${id}`, { method: 'DELETE' });
+      if (res.ok) loadDashboard();
+    }
+
+    async function clearAllRecords() {
+      if (!confirm('Delete ALL captured motion pictures and intrusion logs?')) return;
+      const res = await fetch('/api/intrusions', { method: 'DELETE' });
+      if (res.ok) loadDashboard();
     }
 
     document.getElementById('editFarmForm').addEventListener('submit', async (e) => {

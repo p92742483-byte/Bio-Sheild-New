@@ -248,23 +248,25 @@
           }
           prevFrame = new Uint8ClampedArray(frame);
 
-          if (changed > 45 && Date.now() - lastSent > 2500) {
+          if (changed > 30 && Date.now() - lastSent > 2000) {
             lastSent = Date.now();
             let entityType = 'animal';
             let label = 'Moving Intruder';
             let weightKg = 70;
 
-            // If AI model is already loaded, classify Human vs Animal fast (no waiting if not ready)
             if (cocoModel) {
               try {
-                const scale = Math.min(1, 280 / video.videoWidth);
+                const scale = Math.min(1, 240 / video.videoWidth);
                 aiCanvas.width = Math.round(video.videoWidth * scale);
                 aiCanvas.height = Math.round(video.videoHeight * scale);
                 aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
-                const preds = await cocoModel.detect(aiCanvas);
-                const sorted = preds.sort((a, b) => b.score - a.score);
-                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.32);
-                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.55);
+                const preds = await Promise.race([
+                  cocoModel.detect(aiCanvas),
+                  new Promise((resolve) => setTimeout(() => resolve([]), 350))
+                ]);
+                const sorted = (preds || []).sort((a, b) => b.score - a.score);
+                const person = sorted.find((p) => p.class === 'person' && p.score >= 0.30);
+                const animal = sorted.find((p) => ANIMAL_CLASSES.has(p.class) && p.score >= 0.50);
                 if (person) {
                   entityType = 'human';
                   label = 'Human';
@@ -290,7 +292,7 @@
         } finally {
           busy = false;
         }
-      }, 200);
+      }, 150);
     }
 
     function toggleAutoWatch() {

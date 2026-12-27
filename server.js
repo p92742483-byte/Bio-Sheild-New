@@ -620,6 +620,44 @@ app.post('/api/intrusions/:id/acknowledge', requireFarmer, async (req, res) => {
   res.json({ message: 'Alert acknowledged.', intrusion: item });
 });
 
+// Delete a single recorded motion picture / intrusion log
+app.delete('/api/intrusions/:id', requireFarmer, async (req, res) => {
+  const db = await readDb();
+  const idx = db.intrusions.findIndex((i) => i.id === req.params.id && i.farmerId === req.farmer.id);
+  if (idx === -1) return res.status(404).json({ error: 'Record not found.' });
+
+  const [removed] = db.intrusions.splice(idx, 1);
+  if (removed.mediaPath) {
+    const mname = path.basename(removed.mediaPath);
+    const mp = path.join(MEDIA_DIR, mname);
+    if (fs.existsSync(mp)) fs.unlinkSync(mp);
+    if (db.files && db.files[mname]) delete db.files[mname];
+  }
+  await writeDb(db);
+  res.json({ message: 'Recorded entry deleted.' });
+});
+
+// Delete all recorded motion pictures / intrusion logs for the logged-in farmer
+app.delete('/api/intrusions', requireFarmer, async (req, res) => {
+  const db = await readDb();
+  const kept = [];
+  for (const item of db.intrusions) {
+    if (item.farmerId === req.farmer.id) {
+      if (item.mediaPath) {
+        const mname = path.basename(item.mediaPath);
+        const mp = path.join(MEDIA_DIR, mname);
+        if (fs.existsSync(mp)) fs.unlinkSync(mp);
+        if (db.files && db.files[mname]) delete db.files[mname];
+      }
+    } else {
+      kept.push(item);
+    }
+  }
+  db.intrusions = kept;
+  await writeDb(db);
+  res.json({ message: 'All recorded entries cleared.' });
+});
+
 function computeInsights(intrusions) {
   const total = intrusions.length;
   const animalCount = intrusions.filter((i) => i.entityType === 'animal').length;
