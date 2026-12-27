@@ -44,7 +44,7 @@
         <p class="help-text" id="farmerSub">Loading your farm status...</p>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="testEmailAlert()">Test Email Alert</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="testEmailAlert()">Test Email &amp; Mobile Push</button>
         <button type="button" id="soundToggleBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Buzzer Sound: ON</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="logoutFarmer()">Logout</button>
       </div>
@@ -431,7 +431,7 @@
     async function testEmailAlert() {
       const res = await fetch('/api/test-email', { method: 'POST' });
       const data = await res.json();
-      alert(`Email Status: ${data.status}\n${data.detail || ''}`);
+      alert(`Mobile Push (ntfy): ${data.pushStatus} (${data.pushDetail})\nEmail: ${data.status} (${data.detail || ''})`);
     }
 
     function toggleSound() {
