@@ -367,7 +367,7 @@
           }
           prevFrameData = new Uint8ClampedArray(frame);
 
-          if (changed > 30 && Date.now() - lastAutoTriggerAt > 2000) {
+          if (changed > 25 && Date.now() - lastAutoTriggerAt > 2000) {
             lastAutoTriggerAt = Date.now();
             let isHuman = false;
             let label = 'Moving Intruder';
@@ -380,10 +380,10 @@
                 detectCanvas.height = Math.round(video.videoHeight * scale);
                 detectCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
 
-                // Race AI against 350ms timeout so detection + buzzer ALWAYS fires under 1 second
+                // Race AI against 250ms timeout so detection + buzzer + mobile push ALWAYS fires under 1 second
                 const predictions = await Promise.race([
                   cocoModel.detect(detectCanvas),
-                  new Promise((resolve) => setTimeout(() => resolve([]), 350))
+                  new Promise((resolve) => setTimeout(() => resolve([]), 250))
                 ]);
                 const sorted = (predictions || []).sort((a, b) => b.score - a.score);
                 const person = sorted.find((p) => p.class === 'person' && p.score >= 0.30);
@@ -422,7 +422,7 @@
         } finally {
           busy = false;
         }
-      }, 150);
+      }, 100);
     }
 
     async function testEmailAlert() {
@@ -452,20 +452,42 @@
           document.getElementById('liveCam').srcObject = camStream;
           return;
         }
-        try {
-          camStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: 'environment' } },
-            audio: false
-          });
-        } catch {
-          camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        stopCamera();
+        const attempts = [
+          { video: { facingMode: { ideal: 'environment' } }, audio: false },
+          { video: true, audio: false }
+        ];
+        let lastErr = null;
+        for (const constraints of attempts) {
+          try {
+            camStream = await navigator.mediaDevices.getUserMedia(constraints);
+            break;
+          } catch (e) {
+            lastErr = e;
+          }
         }
+        if (!camStream && navigator.mediaDevices.enumerateDevices) {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+          for (const dev of videoInputs) {
+            try {
+              camStream = await navigator.mediaDevices.getUserMedia({
+                video: { deviceId: { exact: dev.deviceId } },
+                audio: false
+              });
+              break;
+            } catch (e) {
+              lastErr = e;
+            }
+          }
+        }
+        if (!camStream) throw lastErr || new Error('Unable to access camera');
         document.getElementById('liveCam').srcObject = camStream;
       } catch (err) {
         const reason = err && err.name === 'NotAllowedError'
           ? 'Camera permission is blocked in this browser/webview. Open http://localhost:3000/dashboard in Google Chrome or Edge and click Allow.'
           : err && err.name === 'NotReadableError'
-          ? 'Camera is currently in use by another tab or app. Close the other camera tab/app and try again.'
+          ? 'Camera could not be started (NotReadableError). Close any background app using the camera (Zoom, Teams, OBS, Windows Camera), check Windows Settings > Privacy > Camera, and try again.'
           : `Could not access camera (${err ? err.name + ': ' + err.message : 'unknown error'}). Open in Chrome/Edge.`;
         alert(reason);
       }
